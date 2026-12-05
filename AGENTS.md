@@ -30,6 +30,9 @@ inside this ScanPay project or the matching Agent OS project/session records.
   verified provenance.
 - Do not store secrets, wallet keys, recovery phrases, cookies, or unrestricted
   tokens in source, logs, prompts, Git, Markdown, or SQLite.
+- Use `Misterio070` for public project attribution. Before publishing code,
+  metadata, or documentation, check for personal names, email addresses,
+  and local user paths. Use a GitHub `noreply` address for commit metadata.
 - Never claim a listing, sale, settlement, revenue, uptime, or test result
   without direct evidence.
 

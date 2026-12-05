@@ -125,4 +125,4 @@ python3 -m pytest
 ---
 
 ## 📄 License
-MIT © Alex Taghiashvili
+MIT © Misterio070

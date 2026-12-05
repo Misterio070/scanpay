@@ -17,7 +17,7 @@
     "ai-agents",
     "ast-analysis"
   ],
-  "author": "alextaghiashvili",
+  "author": "Misterio070",
   "license": "MIT",
   "peerDependencies": {
     "solana-agent-kit": "^1.4.0 || ^2.0.0"

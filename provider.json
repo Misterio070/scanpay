@@ -41,6 +41,6 @@
   "keywords": ["security", "scanner", "code-scanner", "vulnerability", "x402", "solana", "micropayments", "ai-agents", "static-analysis"],
   "github": "https://github.com/Misterio070/scanpay",
   "npm": "https://www.npmjs.com/package/scanpay-cli",
-  "author": "alextaghiashvili",
+  "author": "Misterio070",
   "license": "MIT"
 }
