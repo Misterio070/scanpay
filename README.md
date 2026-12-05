@@ -21,8 +21,8 @@ ScanPay is an autonomous security guardrail and oracle infrastructure suite desi
 
 | Scan | API endpoint | MCP tool | x402 quote |
 | :--- | :--- | :--- | :--- |
-| Quick Screen | `POST /v2/scan/quick` | `scan_quick` | 0.02 USDC on Base or Solana |
-| Full Scan | `POST /v2/scan` | `scan_code` | 0.10 USDC on Base or Solana |
+| Quick Screen | `POST /api/v1/scan/quick` | `scan_quick` | 0.02 USDC on Base or Solana |
+| Full Scan | `POST /api/v1/scan` | `scan_code` | 0.10 USDC on Base or Solana |
 
 Quick Screen returns severity-ranked findings without patches. Full Scan adds suggested patches and a unified diff. The linked sample is output from the local Quick Screen engine, not a live paid scan.
 
@@ -42,7 +42,7 @@ Sanitized excerpt from the sample (source evidence and locations omitted):
 }
 ```
 
-Send an unpaid GET to either endpoint to read the current HTTP 402 quote. Use the endpoint's `PAYMENT-REQUIRED` header for current payment terms.
+The `/v2/scan/quick` and `/v2/scan` paths are also available as aliases. Send an unpaid GET to either canonical endpoint to read the current HTTP 402 quote. Use the endpoint's `PAYMENT-REQUIRED` header for current payment terms.
 
 ## Other agent services
 
