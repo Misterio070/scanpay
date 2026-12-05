@@ -1982,7 +1982,7 @@ async def ai_plugin_route():
             "auth": {"type": "none"},
             "api": {"type": "openapi", "url": "https://scanpay-ob3w.onrender.com/openapi.json"},
             "logo_url": "https://scanpay-ob3w.onrender.com/social-preview.svg",
-            "contact_email": "alextaghiashvili@gmail.com",
+            "contact_email": "misterio070@users.noreply.github.com",
             "legal_info_url": "https://github.com/Misterio070/scanpay"
         },
         headers={"Access-Control-Allow-Origin": "*"}
@@ -2240,7 +2240,7 @@ async def root():
       </div>
       <div id="input-scan" style="display: none; margin-bottom: 12px;">
         <textarea id="scan-code-input" rows="4" style="width:100%; background:#000; color:var(--text); border:1px solid var(--border); padding:10px; border-radius:6px; font-family:var(--font-mono);">import os, subprocess
-API_KEY = "sk-live-9876543210abcdef9876543210abcdef"
+API_KEY = os.getenv("SCANPAY_DEMO_API_KEY")
 eval(user_input)
 subprocess.Popen(cmd, shell=True)</textarea>
       </div>
