@@ -2,45 +2,48 @@
 
 ScanPay is an autonomous security guardrail and oracle suite for AI agents with x402 v2 micropayments on Solana and Base.
 
+- Product page: https://misterio070.github.io/scanpay-landing/
 - Production URL: https://scanpay-ob3w.onrender.com
 - Remote MCP SSE: https://scanpay-ob3w.onrender.com/sse
 - Remote MCP HTTP: https://scanpay-ob3w.onrender.com/mcp
 - Multi-Chain Settlement:
-  - Solana: Native SOL & SPL USDC (Merchant: `JDKXvegmW5j4sAJPB6YCA9ffJbN422WLMmCWCcpy1vm4`)
-  - Base: Native USDC (Merchant: `0xb295E606F38C363b476FC546c27226B5fBcAAEFA`, USDC: `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`)
+  - Solana x402 quotes: SPL USDC (Merchant: `JDKXvegmW5j4sAJPB6YCA9ffJbN422WLMmCWCcpy1vm4`)
+  - Base x402 quotes: Native USDC (Merchant: `0xb295E606F38C363b476FC546c27226B5fBcAAEFA`, USDC: `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`)
 
 ## Core Capabilities & Services:
 
+Use the HTTP 402 PAYMENT-REQUIRED header for current payment terms.
+
 0. Quick Screen (`scan_quick`) — START HERE
-   - Endpoints: `GET /api/v1/scan/quick` (quote), `POST /api/v1/scan/quick` (paid call), MCP tool `scan_quick`
-   - Pricing: 0.02 USDC or 0.00015 SOL
+   - Endpoints: `GET /api/v1/scan/quick` (quote), `POST /api/v1/scan/quick` (paid call), MCP tool `scan_quick`; `/v2/scan/quick` is an alias.
+   - x402 quote: 0.02 USDC on Base or Solana
    - One deterministic pass, 65 rules, severity-ranked findings, PASS/WARN/BLOCK verdict, no patches.
    - Cheapest way to sample the engine before buying the full scan (0.10 USDC) which adds patches and diffs.
-   - Real output on a sample file: https://github.com/Misterio070/scanpay/blob/main/docs/example-output.json
+   - Sample local-engine output (no payment): https://github.com/Misterio070/scanpay/blob/main/docs/example-output.json
 
 1. Code Security Scanner & Auto-Remediator (`scan_code`)
-   - Endpoints: `POST /api/v1/scan`, `POST /v2/scan`
-   - Pricing: 0.10 USDC or 0.0007 SOL
+   - Endpoints: `GET /api/v1/scan` (quote), `POST /api/v1/scan` (paid call); `/v2/scan` is an alias.
+   - x402 quote: 0.10 USDC on Base or Solana
    - 65 AST vulnerability patterns, deterministic patches, unified diffs, execution verdicts (PASS, WARN, BLOCK).
 
 2. Pre-Flight Transaction & Drainer Shield (`simulate_tx`)
    - Endpoints: `POST /api/v1/preflight/simulate`, `POST /v2/preflight/simulate`
-   - Pricing: 0.05 USDC or 0.00035 SOL
+   - x402 quote: 0.05 USDC on Base or Solana
    - Preflight inspection for Base/Ethereum and Solana transactions. Detects honeypots, unlimited token approvals, known drainer contracts, and MEV sandwich traps.
 
 3. Live On-Chain Token Rug & Honeypot Auditor (`audit_token`)
    - Endpoints: `POST /api/v1/token/audit`, `POST /v2/token/audit`
-   - Pricing: 0.05 USDC or 0.00035 SOL
+   - x402 quote: 0.05 USDC on Base or Solana
    - Live on-chain bytecode & token mint inspection on Base, Ethereum, and Solana. Detects freeze/mint authorities, Token-2022 Permanent Delegate wallet seizure, bytecode blacklists, mutable tax fees, and DEX honeypot liquidity.
 
 4. Anti-Bot Web Access & Scraper Oracle (`scrape_url`)
    - Endpoints: `POST /api/v1/oracle/scrape`, `POST /v2/oracle/scrape`
-   - Pricing: 0.02 USDC or 0.00015 SOL
+   - x402 quote: 0.02 USDC on Base or Solana
    - Stealth browser headers, Cloudflare Turnstile/WAF bypass, HTML-to-clean-Markdown extraction saving ~90% LLM context tokens.
 
 5. Prepaid Session Micro-Vouchers (`create_session_deposit`)
    - Endpoint: `POST /api/v1/session/deposit`
-   - Pricing: 0.85 USDC or 0.006 SOL (10 credits valid across all tools with 0ms RPC bypass).
+   - x402 quote: 0.85 USDC on Base or Solana (10 credits valid across all tools with 0ms RPC bypass).
    - Authenticated via `X-SCANPAY-SESSION` header.
 
 ## Install (copy-paste, no account, no API key)

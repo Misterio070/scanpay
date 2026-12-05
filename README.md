@@ -15,14 +15,42 @@ ScanPay is an autonomous security guardrail and oracle infrastructure suite desi
 
 ---
 
-## 🛠️ The 3 Core Agent Services
+## Start with a code scan
 
-| Service | Endpoint | MCP Tool | Pricing (Base USDC / SOL) | Purpose |
+[ScanPay product page](https://misterio070.github.io/scanpay-landing/) · [Sample Quick Screen JSON](docs/example-output.json) · [API documentation](https://scanpay-ob3w.onrender.com/docs)
+
+| Scan | API endpoint | MCP tool | x402 quote |
+| :--- | :--- | :--- | :--- |
+| Quick Screen | `POST /api/v1/scan/quick` | `scan_quick` | 0.02 USDC on Base or Solana |
+| Full Scan | `POST /api/v1/scan` | `scan_code` | 0.10 USDC on Base or Solana |
+
+Quick Screen returns severity-ranked findings without patches. Full Scan adds suggested patches and a unified diff. The linked sample is output from the local Quick Screen engine, not a live paid scan.
+
+Sanitized excerpt from the sample (source evidence and locations omitted):
+
+```json
+{
+  "tier": "quick",
+  "language": "python",
+  "findings_count": 6,
+  "max_severity": "critical",
+  "example_finding": {
+    "rule_id": "PY-TLS-VERIFY-OFF",
+    "severity": "high",
+    "remediation": "Remove verify=False. Fix the trust store instead of disabling verification."
+  }
+}
+```
+
+The `/v2/scan/quick` and `/v2/scan` paths are also available as aliases. Send an unpaid GET to either canonical endpoint to read the current HTTP 402 quote. Use the endpoint's `PAYMENT-REQUIRED` header for current payment terms.
+
+## Other agent services
+
+| Service | Endpoint | MCP Tool | x402 quote | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. Code Security Scanner** | `POST /v2/scan` | `scan_code` | **$0.10 USDC** (0.0007 SOL) | AST vulnerability analysis, deterministic patches, and execution gating (PASS/WARN/BLOCK). |
-| **2. Pre-Flight Tx Shield** | `POST /v2/preflight/simulate` | `simulate_tx` | **$0.05 USDC** (0.00035 SOL) | Simulates EVM/Solana transactions before broadcast, detecting honeypots, drainers, and MEV slippage traps. |
-| **3. Anti-Bot Scraper Oracle** | `POST /v2/oracle/scrape` | `scrape_url` | **$0.02 USDC** (0.00015 SOL) | Stealth browser scraping bypassing Cloudflare Turnstile/WAF, returning clean LLM Markdown. |
-| **4. 10-Operation Session** | `POST /v2/session/deposit` | `create_session_deposit` | **$0.85 USDC** (0.006 SOL) | Prepaid micro-voucher valid across all tools with **sub-millisecond latency** and 0ms RPC bypass. |
+| **Pre-Flight Tx Shield** | `POST /v2/preflight/simulate` | `simulate_tx` | **0.05 USDC on Base or Solana** | Simulates EVM/Solana transactions before broadcast, detecting honeypots, drainers, and MEV slippage traps. |
+| **Anti-Bot Scraper Oracle** | `POST /v2/oracle/scrape` | `scrape_url` | **0.02 USDC on Base or Solana** | Stealth browser scraping bypassing Cloudflare Turnstile/WAF, returning clean LLM Markdown. |
+| **10-Operation Session** | `POST /v2/session/deposit` | `create_session_deposit` | **0.85 USDC on Base or Solana** | Prepaid micro-voucher valid across all tools with **sub-millisecond latency** and 0ms RPC bypass. |
 
 ---
 
