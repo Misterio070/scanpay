@@ -15,14 +15,14 @@ ScanPay is an autonomous security guardrail and oracle suite for AI agents with 
 Use the HTTP 402 PAYMENT-REQUIRED header for current payment terms.
 
 0. Quick Screen (`scan_quick`) — START HERE
-   - Endpoints: `GET /api/v1/scan/quick` (quote), `POST /api/v1/scan/quick` (paid call), MCP tool `scan_quick`
+   - Endpoints: `GET /api/v1/scan/quick` (quote), `POST /api/v1/scan/quick` (paid call), MCP tool `scan_quick`; `/v2/scan/quick` is an alias.
    - x402 quote: 0.02 USDC on Base or Solana
    - One deterministic pass, 65 rules, severity-ranked findings, PASS/WARN/BLOCK verdict, no patches.
    - Cheapest way to sample the engine before buying the full scan (0.10 USDC) which adds patches and diffs.
    - Sample local-engine output (no payment): https://github.com/Misterio070/scanpay/blob/main/docs/example-output.json
 
 1. Code Security Scanner & Auto-Remediator (`scan_code`)
-   - Endpoints: `GET /v2/scan` (quote), `POST /v2/scan` (paid call); `/api/v1/scan` is also available.
+   - Endpoints: `GET /api/v1/scan` (quote), `POST /api/v1/scan` (paid call); `/v2/scan` is an alias.
    - x402 quote: 0.10 USDC on Base or Solana
    - 65 AST vulnerability patterns, deterministic patches, unified diffs, execution verdicts (PASS, WARN, BLOCK).
 
