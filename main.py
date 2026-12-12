@@ -2058,6 +2058,39 @@ def custom_openapi():
                         }
                     }
                 }
+    # Describe the canonical Quick POST without changing request or payment handling.
+    quick_post = paths.get("/api/v1/scan/quick", {}).get("post")
+    if quick_post is not None:
+        quick_post.pop("security", None)
+        quick_body = quick_post["requestBody"]["content"]["application/json"]
+        quick_body["example"] = {
+            "source_code": "def add(a, b):\n    return a + b\n",
+            "language": "python",
+            "auto_remediate": False,
+        }
+        quick_body["schema"]["anyOf"] = [
+            {
+                "required": ["source_code"],
+                "properties": {"source_code": {"type": "string", "minLength": 1}},
+            },
+            {
+                "required": ["code"],
+                "properties": {
+                    "source_code": {"type": "null"},
+                    "code": {"type": "string", "minLength": 1},
+                },
+            },
+        ]
+        quick_post["responses"]["402"] = {
+            "description": "Payment required. Use the current x402 terms in PAYMENT-REQUIRED.",
+            "headers": {
+                "PAYMENT-REQUIRED": {
+                    "description": "Base64-encoded x402 v2 payment requirements.",
+                    "schema": {"type": "string"},
+                },
+            },
+        }
+
     app.openapi_schema = openapi_schema
     return app.openapi_schema
 
