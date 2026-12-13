@@ -77,3 +77,44 @@ def test_stats_do_not_count_expired_credits(client, monkeypatch):
     with sqlite3.connect(main.DB_PATH) as conn:
         conn.execute("UPDATE session_vouchers SET expires_at = 0")
     assert client.get("/api/v1/stats").json()["telemetry"]["active_session_vouchers"] == 0
+
+
+def test_revision_discloses_only_a_valid_public_commit(client, monkeypatch):
+    for value, expected in [("a1" * 20, "a1" * 20), ("unrelated", None), ("z" * 40, None)]:
+        monkeypatch.setenv("RENDER_GIT_COMMIT", value)
+        assert client.get("/api/v1/health").json()["revision"] == expected
+
+
+def test_unavailable_engine_stops_checkout_before_spending(testnet_client, monkeypatch):
+    from unittest.mock import Mock
+    monkeypatch.setattr(main, "JS_AVAILABLE", False)
+    settle = AsyncMock(side_effect=AssertionError("unexpected settlement"))
+    consume = Mock(side_effect=AssertionError("unexpected voucher consumption"))
+    monkeypatch.setattr(main, "settle_x402_facilitator_payload", settle)
+    monkeypatch.setattr(main, "consume_session_credit", consume)
+    for endpoint in ["/api/v1/scan", "/v2/scan", "/api/v1/scan/quick", "/v2/scan/quick"]:
+        for lang in ("javascript", "typescript", "tsx"):
+            body = {"language": lang, "source_code": "const a = 1;"}
+            for h in ({}, {"PAYMENT-SIGNATURE": "synthetic"}, {"X-SCANPAY-SESSION": "synthetic"}):
+                assert testnet_client.post(endpoint, json=body, headers=h).status_code == 503
+        assert testnet_client.post(endpoint, json={"source_code": "print(1)"}).status_code == 402
+    consume.assert_not_called()
+    settle.assert_not_awaited()
+
+
+def test_offline_quick_receipt_matches_one_delivered_scan(testnet_client, monkeypatch):
+    synthetic = {"tx_signature": "test-confirmation", "payer": "test-only", "network": "testnet"}
+    settle = AsyncMock(return_value=synthetic)
+    monkeypatch.setattr(main, "settle_x402_facilitator_payload", settle)
+    monkeypatch.setattr(main, "onchain_revenue", AsyncMock(return_value=None))
+    response = testnet_client.post("/api/v1/scan/quick",
+                                   json={"source_code": "print(42)", "language": "python"},
+                                   headers={"PAYMENT-SIGNATURE": "synthetic"})
+    assert response.status_code == 200
+    assert response.json()["tier"] == "quick"
+    assert response.json()["findings_count"] == 0
+    assert json.loads(base64.b64decode(response.headers["PAYMENT-RESPONSE"]))["transaction"] == "test-confirmation"
+    settle.assert_awaited_once_with("synthetic", service="quick_scan")
+    report = testnet_client.get("/api/v1/stats").json()["telemetry"]
+    assert report["total_scans_processed"] == report["matched_scan_payments"] == 1
+    assert report["lifetime_revenue_usdc"] is None

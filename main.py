@@ -984,7 +984,11 @@ async def discovery_method_support(request: Request, call_next):
 
 @app.get("/api/v1/health")
 async def health():
+    revision = os.getenv("RENDER_GIT_COMMIT", "").lower()
+    if len(revision) != 40 or not all(c in "0123456789abcdef" for c in revision):
+        revision = None
     return {
+        "revision": revision,
         "status": "ok",
         "engine_version": ENGINE_VERSION,
         "js_engine_available": JS_AVAILABLE,
@@ -1064,6 +1068,12 @@ async def products():
     return prods
 
 
+def require_scan_engine(language: str) -> None:
+    # Reject an unavailable engine before spending a voucher or processing payment.
+    if language in ("javascript", "typescript", "tsx") and not JS_AVAILABLE:
+        raise HTTPException(status_code=503, detail="JS engine not available")
+
+
 @app.get("/api/v1/scan")
 @app.get("/v2/scan")
 async def scan_code_quote():
@@ -1085,6 +1095,7 @@ async def scan_code(
     x_scanpay_session: Optional[str] = Header(None, alias="X-SCANPAY-SESSION"),
     x_payment_session: Optional[str] = Header(None, alias="X-PAYMENT-SESSION"),
 ):
+    require_scan_engine(req.language)
     # 1. Session Voucher check (0ms RPC bypass)
     session_token = x_scanpay_session or x_payment_session
     payment_is_session = False
@@ -1240,6 +1251,7 @@ async def scan_quick(
     The full scan returns remediation diffs and an A2A receipt; this tier
     exists so an agent can buy a two-cent answer before committing to it.
     """
+    require_scan_engine(req.language)
     proof = extract_payment_proof(x_payment or payment_signature or req.tx_signature)
     if not proof:
         return x402_response(
