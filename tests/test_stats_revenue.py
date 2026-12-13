@@ -1,9 +1,4 @@
-"""Stats endpoint must report revenue that survives a restart.
-
-The free hosting tier uses an ephemeral SQLite file, so scan counters reset to
-zero on every restart. Revenue lives on-chain, so the public stats endpoint
-reads the merchant USDC balance instead of trusting the local counters.
-"""
+"""Base wallet balance is distinct from revenue and delivery counts."""
 import asyncio
 
 import pytest
@@ -47,7 +42,7 @@ def _clear_cache():
     main._REVENUE_CACHE.update({"at": 0.0, "usdc": None})
 
 
-def test_revenue_is_read_from_merchant_balance(monkeypatch):
+def test_base_balance_is_read_from_rpc(monkeypatch):
     monkeypatch.setattr(main.httpx, "AsyncClient", lambda **kw: _Client(_balance(140_000)))
     assert asyncio.run(main.onchain_revenue()) == 0.14
 

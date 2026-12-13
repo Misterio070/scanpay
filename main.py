@@ -26,7 +26,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
+from pathlib import Path
 import hashlib
 import json
 import logging
@@ -363,7 +364,7 @@ def build_x402_requirements(service: str = "scan") -> dict:
         # a first purchase costs two cents instead of a dime.
         lamports = QUICK_SCAN_PRICE_LAMPORTS
         sol_display = f"{QUICK_SCAN_PRICE_LAMPORTS / 1_000_000_000} SOL"
-        usdc_units = 20000
+        usdc_units = QUICK_SCAN_PRICE_USDC_UNITS
         usdc_display = "0.02 USDC"
         eth_wei = 6000000000000
         eth_display = "0.000006 ETH"
@@ -1012,9 +1013,9 @@ async def products():
             id="python-scan",
             name="Python Security Scan",
             price_sol=PRICE_SOL,
-            price_usd_approx=round(PRICE_SOL * 150, 2),
+            price_usd_approx=0.10,
             description="Deterministic static AST analysis of Python code. Detects eval, exec, "
-                        "os.system, pickle, secrets, wallet exfiltration, SSRF, and 28 vulnerability patterns.",
+                        "os.system, pickle, secrets, wallet exfiltration, SSRF, and other unsafe patterns.",
             available=PAYMENT_MODE != "disabled",
         ),
     ]
@@ -1023,7 +1024,7 @@ async def products():
             id="js-scan",
             name="JavaScript/TypeScript Security Scan",
             price_sol=PRICE_SOL,
-            price_usd_approx=round(PRICE_SOL * 150, 2),
+            price_usd_approx=0.10,
             description="Tree-sitter AST analysis of JS/TS/TSX code. Detects eval, Function(), "
                         "child_process, prototype pollution, ReDoS, wallet exfiltration, and 29 vulnerability patterns.",
             available=PAYMENT_MODE != "disabled",
@@ -1221,9 +1222,8 @@ async def scan_code(
 async def scan_quick_quote():
     """Cheap entry tier quote, so discovery crawlers see the price ladder."""
     return x402_response(
-        f"Payment required. Quick screen costs 0.02 Base USDC to {MERCHANT_EVM_WALLET} or "
-        f"{QUICK_SCAN_PRICE_LAMPORTS / 1_000_000_000} SOL to {MERCHANT_WALLET}, then POST "
-        f"/api/v1/scan/quick with X-PAYMENT.",
+        "Quick Screen costs 0.02 USDC on Base or Solana. Use the PAYMENT-REQUIRED "
+        "quote and POST /api/v1/scan/quick with your x402 client.",
         service="quick_scan",
     )
 
@@ -1243,7 +1243,7 @@ async def scan_quick(
     proof = extract_payment_proof(x_payment or payment_signature or req.tx_signature)
     if not proof:
         return x402_response(
-            "Payment required. Quick screen costs 0.02 Base USDC or 0.00015 SOL.",
+            "Quick Screen costs 0.02 USDC on Base or Solana. See PAYMENT-REQUIRED.",
             service="quick_scan",
         )
     if PAYMENT_MODE == "disabled":
@@ -1422,8 +1422,7 @@ _REVENUE_CACHE: dict = {"at": 0.0, "usdc": None}
 async def onchain_revenue() -> Optional[float]:
     """Merchant USDC balance on Base, cached for 60s.
 
-    This is the only durable record of real sales: the hosting tier wipes
-    the SQLite file on restart, so counters reset while money does not.
+    A wallet balance includes transfers unrelated to orders. Never count it as sales.
     Returns None when the RPC is unreachable rather than inventing a zero.
     """
     now = time.time()
@@ -1446,29 +1445,38 @@ async def onchain_revenue() -> Optional[float]:
             )
             result = resp.json().get("result")
         if not result or result == "0x":
-            return _REVENUE_CACHE["usdc"]
+            return None
         usdc = round(int(result, 16) / 1_000_000, 6)
         _REVENUE_CACHE.update({"at": now, "usdc": usdc})
         return usdc
     except Exception as exc:  # network, rate limit, malformed response
-        logger.debug("onchain_revenue unavailable: %s", exc)
-        return _REVENUE_CACHE["usdc"]
+        logger.debug("Base balance unavailable: %s", type(exc).__name__)
+        return None
 
 
 @app.get("/api/v1/stats")
 async def service_stats():
-    conn = sqlite3.connect(DB_PATH)
+    # Only count records in this database. A missing table is not an empty ledger.
     try:
-        total_scans = conn.execute("SELECT COUNT(*) FROM scans").fetchone()[0]
-        total_payments = conn.execute("SELECT COUNT(*) FROM payments WHERE used = 1").fetchone()[0]
-        active_vouchers = conn.execute("SELECT COUNT(*) FROM session_vouchers WHERE remaining_credits > 0").fetchone()[0]
-    except Exception:
-        total_scans, total_payments, active_vouchers = 0, 0, 0
-    finally:
-        conn.close()
-    revenue = await onchain_revenue()
+        uri = Path(DB_PATH).resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=2)) as conn:
+            conn.execute("BEGIN")
+            total_scans = conn.execute("SELECT COUNT(*) FROM scans").fetchone()[0]
+            total_payments = conn.execute("SELECT COUNT(*) FROM payments WHERE used = 1").fetchone()[0]
+            active_vouchers = conn.execute(
+                "SELECT COUNT(*) FROM session_vouchers WHERE remaining_credits > 0 "
+                "AND is_active = 1 AND expires_at > ?", (time.time(),)
+            ).fetchone()[0]
+            matches = conn.execute(
+                "SELECT COUNT(DISTINCT s.tx_signature) FROM scans s "
+                "JOIN payments p ON p.tx_signature = s.tx_signature WHERE p.used = 1"
+            ).fetchone()[0]
+    except (sqlite3.Error, OSError):
+        logger.warning("Order counters unavailable")
+        total_scans = total_payments = active_vouchers = matches = None
+    balance = await onchain_revenue()
     return {
-        "status": "operational",
+        "status": "operational" if total_scans is not None else "degraded",
         "engine_version": ENGINE_VERSION,
         "payment_mode": PAYMENT_MODE,
         "rules_count": {"python": len(PY_RULES), "javascript_typescript": len(JS_RULES)},
@@ -1478,10 +1486,11 @@ async def service_stats():
             "total_scans_processed": total_scans,
             "settled_x402_payments": total_payments,
             "active_session_vouchers": active_vouchers,
-            # Local counters live in SQLite, which is ephemeral on the free
-            # hosting tier: a restart resets them to zero. Revenue is read
-            # from the merchant wallet so the public number stays truthful.
-            "lifetime_revenue_usdc": revenue,
+            "counter_scope": "current_database",
+            "matched_scan_payments": matches,
+            "merchant_balance_base_usdc": balance,
+            # Existing field retained as nullable. No durable buyer attribution yet.
+            "lifetime_revenue_usdc": None,
         },
     }
 
@@ -1795,7 +1804,7 @@ async def well_known_x402():
 @app.get("/bazaar.json")
 async def bazaar_route():
     return JSONResponse(
-        content=get_bazaar_manifest(MERCHANT_WALLET),
+        content=get_bazaar_manifest(MERCHANT_WALLET, MERCHANT_EVM_WALLET),
         headers={"Access-Control-Allow-Origin": "*"}
     )
 
@@ -2058,10 +2067,26 @@ def custom_openapi():
                         }
                     }
                 }
-    # Describe the canonical Quick POST without changing request or payment handling.
-    quick_post = paths.get("/api/v1/scan/quick", {}).get("post")
-    if quick_post is not None:
+    # Both public Quick POST routes accept the same body and return a 402 quote.
+    for route in ("/api/v1/scan/quick", "/v2/scan/quick"):
+        quick_post = paths[route]["post"]
         quick_post.pop("security", None)
+        quick_post["summary"] = "Screen a code snippet for 0.02 USDC"
+        quick_post["responses"]["200"] = {
+            "description": "Quick Screen JSON with findings and a verdict. Save the receipt.",
+            "headers": {"PAYMENT-RESPONSE": {"schema": {"type": "string"}}},
+            "content": {"application/json": {"schema": {
+                "type": "object",
+                "required": ["tier", "language", "findings", "findings_count", "execution_gate"],
+                "properties": {
+                    "tier": {"type": "string", "const": "quick"},
+                    "language": {"type": "string"},
+                    "findings": {"type": "array", "items": {"type": "object"}},
+                    "findings_count": {"type": "integer", "minimum": 0},
+                    "execution_gate": {"type": "object"},
+                },
+            }}},
+        }
         quick_body = quick_post["requestBody"]["content"]["application/json"]
         quick_body["example"] = {
             "source_code": "def add(a, b):\n    return a + b\n",
@@ -2231,6 +2256,13 @@ async def root():
     <h1>Autonomous Security Oracle for AI Agents</h1>
     <p class="lead">Deterministic static AST code vulnerability scanner, live on-chain token rug/honeypot shield, pre-flight drainer shield, and anti-bot scraper oracle powered by x402 v2 micropayments on Solana & Base.</p>
 
+    <div class="card" style="margin-bottom:20px">
+      <h3>Quick Screen · 0.02 USDC</h3>
+      <p>Check a single Python, JavaScript, TypeScript or TSX snippet for risky patterns.
+      Receive ranked findings and a verdict. Use sanitized code only.</p>
+      <a class="btn" href="https://misterio070.github.io/scanpay-landing/">See a sample and the request</a>
+      <a class="btn" href="/api/v1/scan/quick">Get an x402 quote</a>
+    </div>
     <div class="grid">
       <div class="card">
         <h3>🔍 AST Code Scanner</h3>

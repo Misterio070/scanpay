@@ -100,7 +100,10 @@ class TestDiscoveryEndpoints:
         r = client.get("/llms.txt")
         assert r.status_code == 200
         assert "ScanPay A2A Security Oracle" in r.text
-        assert "0.0007 SOL" in r.text
+        assert "POST /api/v1/scan/quick" in r.text
+        assert "0.02 USDC on Base or Solana" in r.text
+        assert "0.10 USDC on Base or Solana" in r.text
+        assert "PAYMENT-REQUIRED" in r.text
         assert len(r.text) > 500
 
     def test_root_landing_page(self, client):

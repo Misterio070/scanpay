@@ -32,6 +32,7 @@ def get_well_known_x402(merchant: str = MERCHANT_WALLET, evm_merchant: str = MER
         "amount": price_lamports,
         "amountDisplay": f"{price_lamports / 1_000_000_000:.4f} SOL",
         "pricing": {
+            "quick_scan_usdc": 0.02,
             "single_scan_lamports": price_lamports,
             "single_scan_sol": price_lamports / 1_000_000_000,
             "single_scan_usdc": 0.10,
@@ -87,6 +88,7 @@ def get_well_known_x402(merchant: str = MERCHANT_WALLET, evm_merchant: str = MER
             },
         ],
         "endpoints": {
+            "quick_scan": f"{CANONICAL_URL}/api/v1/scan/quick",
             "scan": f"{CANONICAL_URL}/api/v1/scan",
             "scan_v2": f"{CANONICAL_URL}/v2/scan",
             "preflight": f"{CANONICAL_URL}/api/v1/preflight/simulate",
@@ -161,10 +163,19 @@ def get_bazaar_manifest(merchant: str = MERCHANT_WALLET, evm_merchant: str = MER
         },
         "products": [
             {
+                "id": "quick-scan",
+                "name": "Quick Security Screen",
+                "languages": ["python", "javascript", "typescript", "tsx"],
+                "price_usd": 0.02,
+                "method": "POST",
+                "url": f"{CANONICAL_URL}/api/v1/scan/quick",
+                "available": True,
+            },
+            {
                 "id": "python-scan",
                 "name": "Python Security Scan",
                 "language": "python",
-                "rules_count": 28,
+                "rules_count": 36,
                 "price_usd": 0.10,
                 "available": True,
             },
@@ -219,6 +230,7 @@ def get_bazaar_manifest(merchant: str = MERCHANT_WALLET, evm_merchant: str = MER
         "endpoints": {
             "health": f"{CANONICAL_URL}/api/v1/health",
             "products": f"{CANONICAL_URL}/api/v1/products",
+            "quick_scan": f"{CANONICAL_URL}/api/v1/scan/quick",
             "scan": f"{CANONICAL_URL}/api/v1/scan",
             "scan_v2": f"{CANONICAL_URL}/v2/scan",
             "preflight": f"{CANONICAL_URL}/api/v1/preflight/simulate",
@@ -253,6 +265,10 @@ def get_well_known_mcp() -> dict[str, Any]:
             },
         ],
         "tools": [
+            {
+                "name": "scan_quick",
+                "description": "Screen one snippet for 0.02 USDC. Returns findings and a verdict without patches.",
+            },
             {
                 "name": "scan_code",
                 "description": "Scan source code for security vulnerabilities. Returns AST findings, unified diff patches, and execution verdict.",
@@ -296,6 +312,7 @@ def get_agent_card() -> dict[str, Any]:
         },
         "pricing": {
             "currency": "SOL",
+            "quick_scan_usdc": 0.02,
             "base_fee_lamports": SINGLE_SCAN_LAMPORTS,
             "preflight_lamports": 350000,
             "scrape_lamports": 150000,
@@ -304,6 +321,7 @@ def get_agent_card() -> dict[str, Any]:
         "interfaces": {
             "mcp_remote": f"{CANONICAL_URL}/mcp",
             "mcp_sse": f"{CANONICAL_URL}/sse",
+            "quick_scan_api": f"{CANONICAL_URL}/api/v1/scan/quick",
             "x402_api": f"{CANONICAL_URL}/api/v1/scan",
             "preflight_api": f"{CANONICAL_URL}/api/v1/preflight/simulate",
             "token_audit_api": f"{CANONICAL_URL}/api/v1/token/audit",
@@ -326,6 +344,14 @@ Use ScanPay whenever you need to:
 3. **Scrape anti-bot protected web pages** or documentation into clean Markdown (`scrape_url`).
 
 ## Available Tools
+
+### Quick Screen
+
+Use `scan_quick` for findings without patches. For REST, GET the current quote from
+https://scanpay-ob3w.onrender.com/api/v1/scan/quick and use an x402 client to POST
+a JSON object such as `{"source_code":"print(42)","language":"python"}` to the same URL.
+The quote is 0.02 USDC on Base or Solana. Do not send secrets.
+MCP payment errors and REST payment headers use different formats.
 
 ### 1. `scan_code`
 Scan Python or JS/TS code for 65 vulnerability patterns.
@@ -368,10 +394,18 @@ PAY_MD = """# ScanPay Multi-Chain Settlement Rules (x402 v2)
 
 ScanPay accepts micropayments on both Solana and Base (EVM).
 
+## Quick Screen
+
+GET /api/v1/scan/quick returns the x402 quote. POST a sanitized snippet to that URL
+using an x402 client. Check the recipient, asset and amount in PAYMENT-REQUIRED
+before authorizing a single request. Keep the response and payment receipt.
+If delivery is uncertain, check settlement before authorizing another payment.
+
 ## Accepted Currencies & Pricing Matrix
 
 | Service | Solana (SOL) | Solana (USDC) | Base (USDC) |
 |---|---|---|---|
+| **Quick Screen** | see live quote | 0.02 USDC (20,000 units) | 0.02 USDC (20,000 units) |
 | **Code Scan** | 0.0007 SOL (700,000 lamports) | 0.10 USDC (100,000 units) | 0.10 USDC (100,000 units) |
 | **Tx Simulation** | 0.00035 SOL (350,000 lamports) | 0.05 USDC (50,000 units) | 0.05 USDC (50,000 units) |
 | **Token Rug Audit** | 0.00035 SOL (350,000 lamports) | 0.05 USDC (50,000 units) | 0.05 USDC (50,000 units) |

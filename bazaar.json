@@ -1,6 +1,6 @@
 {
   "name": "ScanPay",
-  "description": "Deterministic AST code security scanner with x402 Solana micropayments and instant auto-remediation for AI agents.",
+  "description": "Deterministic AST code security scanner with x402 USDC payments on Base or Solana and instant auto-remediation for AI agents.",
   "version": "1.2.0",
   "engine_version": "1.2.0",
   "homepage": "https://github.com/Misterio070/scanpay",
@@ -45,10 +45,19 @@
   },
   "products": [
     {
+      "id": "quick-scan",
+      "name": "Quick Security Screen",
+      "languages": ["python", "javascript", "typescript", "tsx"],
+      "price_usd": 0.02,
+      "method": "POST",
+      "url": "https://scanpay-ob3w.onrender.com/api/v1/scan/quick",
+      "available": true
+    },
+    {
       "id": "python-scan",
       "name": "Python Security Scan",
       "language": "python",
-      "rules_count": 28,
+      "rules_count": 36,
       "available": true
     },
     {
@@ -91,6 +100,7 @@
   "endpoints": {
     "health": "GET /api/v1/health",
     "products": "GET /api/v1/products",
+    "quick_scan": "POST /api/v1/scan/quick (x402 payment required)",
     "scan": "POST /api/v1/scan (x402 payment required)",
     "scan_v2": "POST /v2/scan",
     "preflight": "POST /api/v1/preflight/simulate (x402 payment required)",

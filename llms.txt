@@ -75,14 +75,20 @@ Any other client, SSE transport:
 }
 ```
 
-Raw HTTP without MCP — the 402 response is the price list:
+## REST Quick Screen
+
+Send only sanitized code. A plain HTTP client receives a quote without running
+a scan or paying. Example request for a compatible x402 client
 
 ```bash
-curl -s https://scanpay-ob3w.onrender.com/api/v1/scan/quick
-curl -s -X POST https://scanpay-ob3w.onrender.com/api/v1/scan/quick \
+curl -i https://scanpay-ob3w.onrender.com/api/v1/scan/quick \
   -H 'Content-Type: application/json' \
-  -H "X-PAYMENT: <base64 x402 payload or tx signature>" \
-  -d '{"source_code": "import pickle; pickle.loads(blob)", "language": "python"}'
+  -d '{"source_code":"print(42)","language":"python"}'
 ```
+
+Check PAYMENT-REQUIRED for the network, USDC asset, recipient and 20000 units.
+After authorization, the client repeats this POST with PAYMENT-SIGNATURE.
+Save the JSON result and PAYMENT-RESPONSE. If delivery is uncertain, verify
+the first payment before authorizing another. MCP uses its own payment flow.
 
 - GitHub: https://github.com/Misterio070/scanpay
