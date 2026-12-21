@@ -422,3 +422,46 @@ def test_facilitator_wire_uses_catalog_example_only(client, monkeypatch, tmp_db)
         example = wire["paymentPayload"]["extensions"]["bazaar"]["info"]
         assert example["output"]["example"] == evaluate(Batch(**example["input"]["body"]))
     assert len(billing.encode(billing.quote())) < 4096
+
+
+def test_first_mcp_tool_has_read_only_terms_and_no_implicit_payment(shop):
+    client, exchange = shop
+    offered = client.post(
+        "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    ).json()["result"]["tools"][0]
+    assert offered["name"] == api.TOOL
+    assert offered["inputSchema"]["examples"] == [EXAMPLE]
+    before = client.get(api.STATUS).json()["capacity"]
+    view = mcp(client, {})
+    terms = view["structuredContent"]
+    assert view["isError"] is False
+    assert terms["quote_only"] is True and terms["authorize_payment"] is False
+    assert terms["accepts"] == [billing.requirement()]
+    assert json.loads(view["content"][0]["text"]) == terms
+    assert mcp(client, {}) == view
+    assert "checks" not in terms
+    for body, proof in [({}, payment()), ({"checks": []}, None), (None, None)]:
+        invalid = mcp(client, body, proof)
+        assert invalid["isError"] and "accepts" not in invalid["structuredContent"]
+    valid = mcp(client, batch())
+    assert (
+        valid["isError"] and valid["structuredContent"]["accepts"] == terms["accepts"]
+    )
+    assert "quote_only" not in valid["structuredContent"]
+    after = client.get(api.STATUS).json()["capacity"]
+    for field in ("pending_today", "completed_today", "available"):
+        assert before[field] == after[field]
+    exchange.assert_not_awaited()
+
+
+def test_machine_readable_delivery_result_and_disabled_terms(shop, monkeypatch):
+    client, exchange = shop
+    spec = client.get("/openapi.json").json()["paths"][PATH]["post"]
+    result = spec["responses"]["200"]["content"]["application/json"]
+    assert result["example"] == evaluate(Batch.model_validate(EXAMPLE))
+    assert set(result["schema"]["required"]) == set(result["example"])
+    assert "overcharges" in spec["summary"]
+    monkeypatch.setenv("SCANPAY_TRUST_ENABLED", "0")
+    reply = mcp(client, {})
+    assert reply["isError"] and "accepts" not in reply["structuredContent"]
+    exchange.assert_not_awaited()

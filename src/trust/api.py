@@ -43,10 +43,17 @@ def enabled(mode, merchant):
 
 
 def tool():
+    schema = Batch.model_json_schema()
+    schema["anyOf"] = [{"maxProperties": 0}, {"required": schema.pop("required")}]
+    schema["examples"] = [EXAMPLE]
     return {
         "name": TOOL,
-        "description": DESCRIPTION,
-        "inputSchema": Batch.model_json_schema(),
+        "description": DESCRIPTION
+        + (
+            " Send {} for terms only. For a check, include both order_id and checks. "
+            "Check readiness before authorizing a purchase."
+        ),
+        "inputSchema": schema,
     }
 
 
@@ -128,14 +135,29 @@ async def via_mcp(request, body, path, active):
             if not isinstance(payment, dict) or proof:
                 raise Stop(400, "ambiguous_payment")
             proof = encode(payment)
-        result, receipt, cached = await billing.checkout(
-            path, params.get("arguments"), proof, active, recovery_hint(request, meta)
-        )
-        response = {
-            "isError": False,
-            "structuredContent": result,
-            "_meta": {"x402/payment-response": receipt, "scanpay/replayed": cached},
-        }
+        recovery = recovery_hint(request, meta)
+        args = params.get("arguments", {})
+        if active and args == {} and proof is None and recovery is None:
+            # Successful read-only discovery. A paying client must never auto-retry
+            # an empty call as a paid request. Only a valid batch can challenge.
+            response = {
+                "isError": False,
+                "structuredContent": {
+                    **quote(),
+                    "quote_only": True,
+                    "authorize_payment": False,
+                    "status_url": URL.removesuffix("/check") + "/status",
+                },
+            }
+        else:
+            result, receipt, cached = await billing.checkout(
+                path, args, proof, active, recovery
+            )
+            response = {
+                "isError": False,
+                "structuredContent": result,
+                "_meta": {"x402/payment-response": receipt, "scanpay/replayed": cached},
+            }
     except Stop as e:
         response = {"isError": True, "structuredContent": e.body}
     response["content"] = [
@@ -241,6 +263,13 @@ def document(schema):
     for key, definition in batch.pop("$defs", {}).items():
         definitions["Trust" + key] = definition
     post = schema["paths"][ROUTE]["post"]
+    post["summary"] = (
+        "Check API responses for stale data, missing fields and overcharges"
+    )
+    post["description"] = DESCRIPTION + (
+        " Return a decision for each job and the cheapest compliant result per task."
+        " Use opaque identifiers. Never include private data, credentials or raw payloads."
+    )
     post["parameters"] = [
         {
             "in": "header",
@@ -264,4 +293,47 @@ def document(schema):
     post["responses"]["200"] = {
         "description": "Job actions, failed checks and best compliant offers",
         "headers": {"PAYMENT-RESPONSE": {"schema": {"type": "string"}}},
+        "content": {
+            "application/json": {
+                "example": billing.discovery()["bazaar"]["info"]["output"]["example"],
+                "schema": delivery_output(),
+            }
+        },
     }
+
+
+def delivery_output():
+    item = {
+        "type": "object",
+        "required": ["job", "action", "reasons", "failed_rule_indexes", "quarantine"],
+        "properties": {
+            "job": {"type": "string"},
+            "action": {
+                "type": "string",
+                "enum": [
+                    "ACCEPT",
+                    "REFRESH",
+                    "RECONCILE",
+                    "QUARANTINE",
+                    "REJECT",
+                    "WAIT",
+                ],
+            },
+            "reasons": {"type": "array", "items": {"type": "string"}},
+            "failed_rule_indexes": {"type": "array", "items": {"type": "integer"}},
+            "quarantine": {"type": "boolean"},
+        },
+    }
+    props = {
+        "order_id": {"type": "string", "pattern": "^[a-f0-9]{32}$"},
+        "checks": {"type": "array", "minItems": 1, "maxItems": 10, "items": item},
+        "counts": {"type": "object", "additionalProperties": {"type": "integer"}},
+        "cheapest_compliant_job_by_task": {
+            "type": "object",
+            "additionalProperties": {"type": "string"},
+        },
+        "policy": {"type": "string"},
+        "scope": {"type": "string", "enum": ["caller_observations_only"]},
+        "authorize_payment": {"type": "boolean", "enum": [False]},
+    }
+    return {"type": "object", "properties": props, "required": list(props)}

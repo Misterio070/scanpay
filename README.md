@@ -17,6 +17,19 @@ ScanPay is an autonomous security guardrail and oracle infrastructure suite desi
 
 
 ## Delivery Check
+
+Check 1–10 redacted API results before a downstream job uses them. Compare
+providers using the same rules. One batch costs 0.02 USDC on Base, or
+0.002 per result at ten. [Try the worked example](https://misterio070.github.io/scanpay-landing/delivery.html)
+or [read the buyer instructions](skills/scanpay-delivery/SKILL.md).
+
+Install only the buyer skill in a compatible agent environment. Installation
+does not allow it to spend. The client must already have a spending policy.
+
+```sh
+npx skills add Misterio070/scanpay --skill scanpay-delivery
+```
+
 POST /api/v1/trust/check or MCP check_delivery. Quote by GET first.
 0.02 USDC total for 1–10 observations on Base (8453), exact EIP-3009.
 Read /api/v1/trust/status for schema, example, capacity and availability.

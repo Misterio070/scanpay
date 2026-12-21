@@ -1825,6 +1825,10 @@ async def verify_payment(tx_sig: str):
 async def well_known_x402():
     manifest = get_well_known_x402(merchant=MERCHANT_WALLET, evm_merchant=MERCHANT_EVM_WALLET, price_lamports=PRICE_LAMPORTS)
     manifest["version"] = 1
+    manifest["name"] = "ScanPay"
+    manifest["description"] = "Static checks for agent-generated Python, JavaScript, TypeScript and TSX snippets."
+    if trust_active():
+        manifest["description"] += " " + trust.DESCRIPTION
     manifest["resources"] = [manifest["endpoints"][key] for key in ("quick_scan", "scan")]
     if trust_active():
         manifest["resources"].insert(0,trust.URL)
@@ -1850,7 +1854,7 @@ async def bazaar_route():
 async def well_known_mcp():
     manifest = get_well_known_mcp()
     if trust_active():
-        manifest["tools"].append(trust.tool())
+        manifest["tools"].insert(0, trust.tool())
     return JSONResponse(
         content=manifest,
         headers={"Access-Control-Allow-Origin": "*"}
@@ -2225,7 +2229,7 @@ async def mcp_post(request: Request):
         verify_payment_callback=verify_mcp_payment,
     )
     if trust_active() and body.get("method") == "tools/list" and "result" in result:
-        result["result"]["tools"] = [*result["result"]["tools"], trust.tool()]
+        result["result"]["tools"] = [trust.tool(), *result["result"]["tools"]]
     return JSONResponse(content=result, headers={"Access-Control-Allow-Origin": "*"})
 
 
