@@ -247,7 +247,7 @@ def test_canonical_discovery(shop):
             info["protocols"] == [{"x402": {}}] and info["price"]["currency"] == "USD"
         )
         cents = int(info["price"]["amount"].split(".")[1])
-        assert set(int(p["amount"]) for p in c.get(route).json()["accepts"]) == {
+        assert {int(p["amount"]) for p in c.get(route).json()["accepts"]} == {
             cents * 10000
         }
     assert "/api/v1/trust/status" in c.get("/sitemap.xml").text
