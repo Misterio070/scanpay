@@ -16,6 +16,8 @@ from .ledger import Stop
 
 TOOL = "check_delivery"
 STATUS = "/api/v1/trust/status"
+RECOVERY_HEADER = "X-ScanPay-Recover"
+RECOVERY_META = "scanpay/recover"
 GUIDE = """
 ## Delivery Check
 POST /api/v1/trust/check or MCP check_delivery. Quote by GET first.
@@ -24,6 +26,9 @@ Read /api/v1/trust/status for schema, example, capacity and availability.
 Use a fresh random 32-character lowercase hexadecimal order_id per batch.
 Send only redacted fields and opaque job labels. Never send credentials.
 If a response is lost, repeat the SAME body with the SAME payment proof.
+For a lost settlement reply, use POST /api/v1/trust/check/recover. Supply the original proof and the finalized Base
+transaction hash in X-ScanPay-Recover or MCP _meta["scanpay/recover"].
+Recovery verifies a reserved order only and never initiates settlement.
 Never sign again for a pending or unknown result. Results evaluate supplied
 evidence only. A verdict never authorizes a payment or verifies external truth.
 """
@@ -38,7 +43,11 @@ def enabled(mode, merchant):
 
 
 def tool():
-    return {"name": TOOL, "description": DESCRIPTION, "inputSchema": Batch.model_json_schema()}
+    return {
+        "name": TOOL,
+        "description": DESCRIPTION,
+        "inputSchema": Batch.model_json_schema(),
+    }
 
 
 def product(active):
@@ -79,6 +88,17 @@ async def read_body(request, limit=MAX_BODY):
     return billing.parse(raw) if raw else None
 
 
+def recovery_hint(request, meta):
+    hints = request.headers.getlist(RECOVERY_HEADER)
+    if isinstance(meta, dict) and RECOVERY_META in meta:
+        hints.append(meta[RECOVERY_META])
+    if not hints:
+        return None
+    if len(hints) != 1 or not isinstance(hints[0], str):
+        raise Stop(400, "ambiguous_recovery", next_action="reconcile_do_not_resign")
+    return hints[0]
+
+
 async def via_mcp(request, body, path, active):
     params = body.get("params")
     if not isinstance(params, dict):
@@ -91,7 +111,10 @@ async def via_mcp(request, body, path, active):
             {
                 "jsonrpc": "2.0",
                 "id": None,
-                "error": {"code": -32600, "message": "Expected tools/call request with id"},
+                "error": {
+                    "code": -32600,
+                    "message": "Expected tools/call request with id",
+                },
             },
             status_code=400,
         )
@@ -105,7 +128,9 @@ async def via_mcp(request, body, path, active):
             if not isinstance(payment, dict) or proof:
                 raise Stop(400, "ambiguous_payment")
             proof = encode(payment)
-        result, receipt, cached = await billing.checkout(path, params.get("arguments"), proof, active)
+        result, receipt, cached = await billing.checkout(
+            path, params.get("arguments"), proof, active, recovery_hint(request, meta)
+        )
         response = {
             "isError": False,
             "structuredContent": result,
@@ -113,9 +138,12 @@ async def via_mcp(request, body, path, active):
         }
     except Stop as e:
         response = {"isError": True, "structuredContent": e.body}
-    response["content"] = [{"type": "text", "text": json.dumps(response["structuredContent"])}]
+    response["content"] = [
+        {"type": "text", "text": json.dumps(response["structuredContent"])}
+    ]
     return JSONResponse(
-        {"jsonrpc": "2.0", "id": rid, "result": response}, headers={"Cache-Control": "no-store"}
+        {"jsonrpc": "2.0", "id": rid, "result": response},
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -124,7 +152,7 @@ def install(app, path, active):
     async def trust_status():
         """Current-store counters measure facilitator acknowledgments, not external revenue."""
         try:
-            quota = ledger.status(path(), int(time.time()))
+            quota = ledger.status(path(), int(time.time()), include_activity=True)
         except sqlite3.Error:
             return problem(Stop(503, "journal_unavailable"))
         return JSONResponse(
@@ -136,6 +164,18 @@ def install(app, path, active):
                 "tool": tool(),
                 "example": EXAMPLE,
                 "guide": GUIDE,
+                "recovery": {
+                    "url": URL + "/recover",
+                    "tx_header": RECOVERY_HEADER,
+                    "mcp_meta": RECOVERY_META,
+                    "requires_original_proof": True,
+                    "requires_existing_reservation": True,
+                    "never_settles": True,
+                },
+                "storage": {
+                    "scope": "current_database",
+                    "survives_replacement": "unverified",
+                },
             },
             headers={"Cache-Control": "no-store"},
         )
@@ -147,6 +187,7 @@ def install(app, path, active):
             return problem(Stop(503, "delivery_check_disabled"))
         return problem(Stop(402, "payment_required", **quote()))
 
+    @app.post(ROUTE + "/recover", include_in_schema=False)
     @app.post(
         ROUTE,
         responses={
@@ -159,12 +200,27 @@ def install(app, path, active):
         """Check delivery evidence and compare prices. Supply a new order_id once per batch."""
         try:
             body = await read_body(request)
-            if body is None and not request.headers.get("PAYMENT-SIGNATURE"):
+            recovery = recovery_hint(request, {})
+            if request.url.path.endswith("/recover") and recovery is None:
+                raise Stop(
+                    400,
+                    "recovery_transaction_required",
+                    next_action="reconcile_do_not_resign",
+                )
+            if (
+                body is None
+                and not request.headers.get("PAYMENT-SIGNATURE")
+                and recovery is None
+            ):
                 return await trust_quote()
             if len(request.headers.getlist("PAYMENT-SIGNATURE")) > 1:
                 raise Stop(400, "ambiguous_payment")
             result, receipt, cached = await billing.checkout(
-                path(), body, request.headers.get("PAYMENT-SIGNATURE"), active()
+                path(),
+                body,
+                request.headers.get("PAYMENT-SIGNATURE"),
+                active(),
+                recovery,
             )
             return JSONResponse(
                 result,
@@ -185,6 +241,15 @@ def document(schema):
     for key, definition in batch.pop("$defs", {}).items():
         definitions["Trust" + key] = definition
     post = schema["paths"][ROUTE]["post"]
+    post["parameters"] = [
+        {
+            "in": "header",
+            "name": RECOVERY_HEADER,
+            "required": False,
+            "description": "Only for a lost reply. Include the original proof and a finalized transaction hash. Never sign twice.",
+            "schema": {"type": "string", "pattern": "^0x[0-9a-fA-F]{64}$"},
+        }
+    ]
     post["requestBody"] = {
         "required": True,
         "content": {"application/json": {"example": EXAMPLE, "schema": batch}},
@@ -195,6 +260,7 @@ def document(schema):
             "description": "Base USDC exact",
             "headers": {"PAYMENT-REQUIRED": {"schema": {"type": "string"}}},
         }
+    post["responses"]["503"] = {"description": "Reconcile without a second payment"}
     post["responses"]["200"] = {
         "description": "Job actions, failed checks and best compliant offers",
         "headers": {"PAYMENT-RESPONSE": {"schema": {"type": "string"}}},

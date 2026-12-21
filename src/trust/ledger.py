@@ -14,7 +14,11 @@ SLOT = DAY // 100
 def digest(obj):
     return hashlib.sha256(
         json.dumps(
-            obj, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":")
+            obj,
+            ensure_ascii=True,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
         ).encode()
     ).hexdigest()
 
@@ -67,12 +71,38 @@ def capacity(con, now):
     }
 
 
-def status(path, now):
+def activity(con, now):
+    observed, returning = con.execute(
+        """SELECT COUNT(*), COALESCE(SUM(n > 1),0) FROM (
+            SELECT p.payer, COUNT(*) AS n FROM trust_orders o
+            JOIN payments p ON p.tx_signature=json_extract(o.receipt,'$.transaction')
+            WHERE o.state='complete' AND p.used=1 AND o.created>=? AND o.created<=?
+            GROUP BY p.payer)""",
+        (now - 14 * DAY, now),
+    ).fetchone()
+    return {
+        "observed_payers_14d": observed,
+        "repeat_payers_14d": returning,
+        "buyer_attribution": "unverified_includes_possible_self_tests",
+    }
+
+
+def status(path, now, *, include_activity=False):
     with db(path) as con:
-        return capacity(con, now)
+        quota = capacity(con, now)
+        if include_activity:
+            try:
+                quota.update(activity(con, now))
+            except sqlite3.Error:
+                quota.update(
+                    observed_payers_14d=None,
+                    repeat_payers_14d=None,
+                    buyer_attribution="unavailable",
+                )
+        return quota
 
 
-def reserve(path, now, oid, nonce, fingerprint, size, *, insert):
+def reserve(path, now, oid, nonce, fingerprint, size, *, insert, recovering=False):
     with db(path) as con:
         rows = con.execute(
             """SELECT oid, nonce, fingerprint, state, receipt, report_digest
@@ -83,8 +113,16 @@ def reserve(path, now, oid, nonce, fingerprint, size, *, insert):
             if len(rows) != 1 or rows[0][:3] != (oid, nonce, fingerprint):
                 raise Stop(409, "binding_conflict")
             if rows[0][3] != "complete":
-                raise Stop(409, "settlement_unknown", next_action="reconcile_do_not_resign")
+                if recovering:
+                    return None
+                raise Stop(
+                    409, "settlement_unknown", next_action="reconcile_do_not_resign"
+                )
             return json.loads(rows[0][4]), rows[0][5]
+        if recovering:
+            raise Stop(
+                409, "no_original_reservation", next_action="reconcile_do_not_resign"
+            )
         quota = capacity(con, now)
         if not admit(size, 100 - quota["available"]):
             raise Stop(429, "admission_limit", retry_after_s=quota["retry_after_s"])
@@ -113,7 +151,11 @@ def finish(path, now, oid, receipt, result):
         saved = con.execute(
             """UPDATE trust_orders SET state='complete',receipt=?,report_digest=?
                             WHERE oid=? AND state='pending'""",
-            (json.dumps({k: v for k, v in receipt.items() if k != "payer"}), digest(result), oid),
+            (
+                json.dumps({k: v for k, v in receipt.items() if k != "payer"}),
+                digest(result),
+                oid,
+            ),
         )
         if saved.rowcount != 1:
             raise Stop(409, "reservation_lost")

@@ -32,3 +32,42 @@ One active instance, one SQLite writer journal and the existing PayAI facilitato
 One permit becomes available every 864 seconds at UTC boundaries. Unused permits accrue through that UTC day only, up to 100 orders total. A new store starts with no inherited permits. A fresh instance may wait up to 14 minutes 24 seconds. An ephemeral filesystem can lose order recovery and reporting continuity on replacement. The earliest subsequent permit follows the new store's creation. Use shared durable storage before horizontal scaling. Keep independent buyer receipts. No automatic paid tests.
 
 Rollback by disabling this feature first, retaining the database and reverting the release commit. Do not remove receipts or reset counters. A rollback does not reverse any transfer. HTTP or MCP quote success establishes discoverability only.
+
+## Recover a missing response
+
+An agent with a final Base transaction hash can POST the original batch to
+`/api/v1/trust/check/recover` with the original `PAYMENT-SIGNATURE` plus
+`X-ScanPay-Recover` containing the transaction hash. The payment payload
+retains the original /check resource. The recovery route will never issue a
+settlement. Alternatively use MCP check_delivery with the original arguments,
+`_meta["x402/payment"]` and `_meta["scanpay/recover"]` in the same call.
+
+The existing reservation must match the buyer, order, nonce and request
+fingerprint. A previously delivered result uses the stored receipt and report
+digest. Pending reservations also require finalized Base evidence from the
+configured RPC. The verifier checks the block, transaction, validity window,
+USDC contract, authorization nonce, payer, recipient and exact transfer.
+Ambiguous transfers, temporary provider failures and missing reservations
+remain unresolved. Do not sign again. No historical payment can create a new
+order. A transaction hash alone cannot obtain a report.
+
+The buyer can call `DeliveryAgent.recover(batch, transaction, read_only)`
+after a restart. The separate callback uses the buyer's secure transport to
+attach the original proof to the recovery-only URL. Disable redirects and
+all automatic payment middleware in that callback. Never write proofs to logs.
+Successful recovery saves the receipt locally without increasing the budget.
+
+The two 14-day counters in the public status count distinct recorded payer
+fingerprints and fingerprints with more than one completed delivery. They
+include possible tests, cover only the current database and cannot prove sales.
+The existing deployment may lose the server journal on replacement. For durable
+operation, bind SCANPAY_DB_PATH to a private persistent volume on a single
+writer, copy via SQLite backup while paused, retain the original and confirm
+store_since survives replacement before declaring persistence. No such
+volume is provisioned by this release.
+
+The optional compatibility Worker in edge serves discovery, health and quotes
+from the canonical origin. It discards query strings, cookies and client headers.
+Payment and write requests stop with HTTP 409. New orders always start at
+the canonical host. Publish only to the existing project Worker and retain
+the previous deployment for rollback. The Worker is independent of Render.

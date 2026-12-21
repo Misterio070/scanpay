@@ -102,3 +102,8 @@ Send only redacted fields and opaque job labels. Never send credentials.
 If a response is lost, repeat the SAME body with the SAME payment proof.
 Never sign again for a pending or unknown result. Results evaluate supplied
 evidence only. A verdict never authorizes a payment or verifies external truth.
+
+Delivery Check recovery
+- After a lost response use POST /api/v1/trust/check/recover with the exact original body, original PAYMENT-SIGNATURE and finalized Base transaction hash in X-ScanPay-Recover. This path never settles a payment.
+- For MCP send the original x402/payment and scanpay/recover in params._meta. An unknown order must stop. Never sign twice.
+- Pricing and schema https://scanpay-ob3w.onrender.com/openapi.json

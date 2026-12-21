@@ -967,6 +967,7 @@ app.add_middleware(
     allow_origins=["*"],
     allow_methods=["GET", "POST", "OPTIONS", "HEAD"],
     allow_headers=["*"],
+    expose_headers=["PAYMENT-REQUIRED","PAYMENT-RESPONSE","WWW-Authenticate","X-ScanPay-Replayed","Retry-After","X-PAYMENT-REQUIREMENTS"],
 )
 
 
@@ -1823,7 +1824,10 @@ async def verify_payment(tx_sig: str):
 @app.get("/.well-known/x402")
 async def well_known_x402():
     manifest = get_well_known_x402(merchant=MERCHANT_WALLET, evm_merchant=MERCHANT_EVM_WALLET, price_lamports=PRICE_LAMPORTS)
+    manifest["version"] = 1
+    manifest["resources"] = [manifest["endpoints"][key] for key in ("quick_scan", "scan")]
     if trust_active():
+        manifest["resources"].insert(0,trust.URL)
         manifest["endpoints"]["delivery_check"] = trust.URL
         manifest["pricing"]["delivery_check_base_usdc"] = 0.02
     return JSONResponse(
@@ -1960,6 +1964,8 @@ Sitemap: https://scanpay-ob3w.onrender.com/sitemap.xml
 SITEMAP_XML_CONTENT = """<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://scanpay-ob3w.onrender.com/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>
+  <url><loc>https://scanpay-ob3w.onrender.com/api/v1/trust/status</loc><changefreq>hourly</changefreq><priority>0.9</priority></url>
+  <url><loc>https://scanpay-ob3w.onrender.com/openapi.json</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>
   <url><loc>https://scanpay-ob3w.onrender.com/llms.txt</loc><changefreq>daily</changefreq><priority>0.9</priority></url>
   <url><loc>https://scanpay-ob3w.onrender.com/bazaar.json</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>
   <url><loc>https://scanpay-ob3w.onrender.com/.well-known/x402</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>
@@ -2157,6 +2163,24 @@ def custom_openapi():
         }
 
     trust.document(openapi_schema)
+    # Discovery hints describe a purchase, while GET only quotes the price.
+    # Keep the 402 response authoritative. No signup or per-buyer API key.
+    openapi_schema["servers"] = [{"url":CANONICAL_URL}]
+    for resource, amount in (
+        (trust.ROUTE, "0.02"),
+        ("/api/v1/scan/quick", "0.02"),
+        ("/api/v1/scan", "0.10"),
+    ):
+        op = paths[resource]["post"]
+        if resource == trust.ROUTE and not trust_active():
+            continue
+        op["security"] = []
+        op["x-payment-info"] = {
+            "price":{"mode":"fixed","currency":"USD","amount":amount},
+            "protocols":[{"x402":{}}],
+        }
+        headers = op["responses"]["402"].setdefault("headers", {})
+        headers.setdefault("PAYMENT-REQUIRED", {"schema":{"type":"string"}})
     app.openapi_schema = openapi_schema
     return app.openapi_schema
 
