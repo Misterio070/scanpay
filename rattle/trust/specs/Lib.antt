@@ -1,0 +1,12 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use ltb
+from std.Bool use cond
+
+abbrev pub price : ℕ → ℕ → ℕ → ℕ
+price q c paid = cond (ltb c q) 1 (cond (ltb q paid) 2 (cond (ltb paid q) 3 0))
+
+abbrev pub delivery : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+delivery b r p d a l = cond (ltb 0 b) 1 (cond (ltb 0 r) 2 (cond (ltb 0 p) 3 (cond (ltb 0 d) 4 (cond (ltb l a) 5 0))))
+
+abbrev pub admit : ℕ → ℕ → ℕ
+admit n u = cond (ltb n 1) 0 (cond (ltb 10 n) 0 (cond (ltb u 100) 1 0))

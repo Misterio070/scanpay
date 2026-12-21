@@ -50,6 +50,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 # --- Local Modules -----------------------------------------------------------
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from src.trust import api as trust
 from src.discovery import (
     CANONICAL_URL,
     PAY_MD,
@@ -155,6 +156,10 @@ def init_db():
     init_session_table(conn)
     conn.commit()
     conn.close()
+    try:
+        trust.ledger.init(DB_PATH, int(time.time()))
+    except sqlite3.Error:
+        logger.warning("Delivery Check storage unavailable")
 
 
 def check_payment(tx_sig: str) -> bool:
@@ -927,7 +932,7 @@ class ScrapeRequest(BaseModel):
 class ProductInfo(BaseModel):
     id: str
     name: str
-    price_sol: float
+    price_sol: float | None
     price_usd_approx: float
     description: str
     available: bool
@@ -950,6 +955,12 @@ app = FastAPI(
     contact={"name": "ScanPay", "url": "https://github.com/Misterio070/scanpay", "email": "misterio070@users.noreply.github.com"},
     lifespan=lifespan,
 )
+
+def trust_active():
+    return trust.enabled(PAYMENT_MODE, MERCHANT_EVM_WALLET)
+
+
+trust.install(app, lambda: DB_PATH, trust_active)
 
 app.add_middleware(
     CORSMiddleware,
@@ -1062,9 +1073,13 @@ async def products():
         name="Prepaid Session Voucher (10 Credits)",
         price_sol=0.006,
         price_usd_approx=0.85,
-        description="Prepaid batch of 10 operations valid across code scans, tx preflight simulations, and scraper requests. 15% discount with 0ms RPC latency bypass.",
+        description="10 eligible operations. Saves 15% only versus 10 full USDC scans. Compare individual prices for other tools. Excludes Delivery Check.",
         available=PAYMENT_MODE != "disabled",
     ))
+    if trust_active():
+        prods.append(ProductInfo(id="delivery-check", name="Delivery Check",
+                                 price_sol=None, price_usd_approx=0.02,
+                                 description=trust.DESCRIPTION, available=True))
     return prods
 
 
@@ -1807,32 +1822,44 @@ async def verify_payment(tx_sig: str):
 
 @app.get("/.well-known/x402")
 async def well_known_x402():
+    manifest = get_well_known_x402(merchant=MERCHANT_WALLET, evm_merchant=MERCHANT_EVM_WALLET, price_lamports=PRICE_LAMPORTS)
+    if trust_active():
+        manifest["endpoints"]["delivery_check"] = trust.URL
+        manifest["pricing"]["delivery_check_base_usdc"] = 0.02
     return JSONResponse(
-        content=get_well_known_x402(merchant=MERCHANT_WALLET, evm_merchant=MERCHANT_EVM_WALLET, price_lamports=PRICE_LAMPORTS),
+        content=manifest,
         headers={"Access-Control-Allow-Origin": "*"}
     )
 
 
 @app.get("/bazaar.json")
 async def bazaar_route():
+    manifest = get_bazaar_manifest(MERCHANT_WALLET, MERCHANT_EVM_WALLET)
+    manifest["products"].insert(0, trust.product(trust_active()))
     return JSONResponse(
-        content=get_bazaar_manifest(MERCHANT_WALLET, MERCHANT_EVM_WALLET),
+        content=manifest,
         headers={"Access-Control-Allow-Origin": "*"}
     )
 
 
 @app.get("/.well-known/mcp.json")
 async def well_known_mcp():
+    manifest = get_well_known_mcp()
+    if trust_active():
+        manifest["tools"].append(trust.tool())
     return JSONResponse(
-        content=get_well_known_mcp(),
+        content=manifest,
         headers={"Access-Control-Allow-Origin": "*"}
     )
 
 
 @app.get("/.well-known/agent-card.json")
 async def well_known_agent_card():
+    manifest = get_agent_card()
+    if trust_active():
+        manifest["interfaces"]["delivery_check_api"] = trust.URL
     return JSONResponse(
-        content=get_agent_card(),
+        content=manifest,
         headers={"Access-Control-Allow-Origin": "*"}
     )
 
@@ -1840,7 +1867,7 @@ async def well_known_agent_card():
 @app.get("/SKILL.md")
 async def skill_route():
     return Response(
-        content=SKILL_MD,
+        content=SKILL_MD + trust.GUIDE,
         media_type="text/markdown",
         headers={"Access-Control-Allow-Origin": "*"}
     )
@@ -1849,7 +1876,7 @@ async def skill_route():
 @app.get("/PAY.md")
 async def pay_route():
     return Response(
-        content=PAY_MD,
+        content=PAY_MD + trust.GUIDE,
         media_type="text/markdown",
         headers={"Access-Control-Allow-Origin": "*"}
     )
@@ -1890,7 +1917,7 @@ ScanPay is an autonomous security guardrail and oracle suite for AI agents with 
 
 5. Prepaid Session Micro-Vouchers (`create_session_deposit`)
    - Endpoint: `POST /api/v1/session/deposit`
-   - Pricing: 0.85 USDC or 0.006 SOL (10 credits valid across all tools with 0ms RPC bypass).
+   - Pricing: 0.85 USDC or 0.006 SOL (10 eligible operations, excludes Delivery Check).
    - Authenticated via `X-SCANPAY-SESSION` header.
 
 - GitHub: https://github.com/Misterio070/scanpay
@@ -1965,7 +1992,7 @@ async def llms_txt_route():
         with open(llms_path, "r", encoding="utf-8") as f:
             content = f.read()
     else:
-        content = LLMS_TXT_CONTENT
+        content = LLMS_TXT_CONTENT + trust.GUIDE
     return Response(
         content=content,
         media_type="text/plain",
@@ -2044,6 +2071,7 @@ def custom_openapi():
     # with an empty security requirement tells the prober to skip them instead of
     # recording a false "no valid x402 response" for the whole origin.
     paid_paths = {
+        trust.ROUTE,
         "/api/v1/scan", "/v2/scan",
         "/api/v1/token/audit", "/v2/token/audit",
         "/api/v1/preflight/simulate", "/v2/preflight/simulate",
@@ -2128,6 +2156,7 @@ def custom_openapi():
             },
         }
 
+    trust.document(openapi_schema)
     app.openapi_schema = openapi_schema
     return app.openapi_schema
 
@@ -2139,13 +2168,19 @@ app.openapi = custom_openapi
 @app.post("/mcp")
 async def mcp_post(request: Request):
     try:
-        body = await request.json()
+        body = await trust.read_body(request, 1024 * 1024)
+        if not isinstance(body, dict):
+            raise ValueError("invalid MCP request")
     except Exception:
         return JSONResponse(
             status_code=400,
             content={"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
             headers={"Access-Control-Allow-Origin": "*"}
         )
+    if isinstance(body, dict):
+        delivery = await trust.via_mcp(request, body, DB_PATH, trust_active())
+        if delivery is not None:
+            return delivery
     # Propagate HTTP-level x402 / session headers into JSON-RPC params._meta
     if isinstance(body, dict) and isinstance(body.get("params"), dict):
         hdr_session = request.headers.get("X-SCANPAY-SESSION") or request.headers.get("X-PAYMENT-SESSION")
@@ -2165,6 +2200,8 @@ async def mcp_post(request: Request):
         db_path=DB_PATH,
         verify_payment_callback=verify_mcp_payment,
     )
+    if trust_active() and body.get("method") == "tools/list" and "result" in result:
+        result["result"]["tools"] = [*result["result"]["tools"], trust.tool()]
     return JSONResponse(content=result, headers={"Access-Control-Allow-Origin": "*"})
 
 
@@ -2269,6 +2306,13 @@ async def root():
     <p class="lead">Deterministic static AST code vulnerability scanner, live on-chain token rug/honeypot shield, pre-flight drainer shield, and anti-bot scraper oracle powered by x402 v2 micropayments on Solana & Base.</p>
 
     <div class="card" style="margin-bottom:20px">
+      <h3>Delivery Check · 0.02 USDC per batch on Base</h3>
+      <p>Did your agent receive what it paid for? Check up to ten redacted API results for
+      missing data, outdated values and price discrepancies. Get a next action per job.</p>
+      <a class="btn" href="/api/v1/trust/status">Check capacity and sample input</a>
+      <a class="btn" href="/api/v1/trust/check">Get x402 terms</a>
+    </div>
+    <div class="card" style="margin-bottom:20px">
       <h3>Quick Screen · 0.02 USDC</h3>
       <p>Check a single Python, JavaScript, TypeScript or TSX snippet for risky patterns.
       Receive ranked findings and a verdict. Use sanitized code only.</p>
@@ -2294,7 +2338,7 @@ async def root():
       <div class="card">
         <h3>🎟️ Prepaid Session Voucher</h3>
         <div class="price">0.006 SOL / 0.85 Base USDC</div>
-        <p>Prepaid 10-credit batch valid across all tools with 0ms RPC confirmation bypass. 15% discount for high-throughput autonomous agent loops.</p>
+        <p>Ten credits save 15% versus ten full scans in USDC. Cheaper tools can cost less individually. Delivery Check requires a separate payment.</p>
       </div>
     </div>
 

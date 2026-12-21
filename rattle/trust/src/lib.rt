@@ -1,0 +1,36 @@
+#![targets("x86_64-linux")]
+// Only bounded unsigned measurements. No I/O, strings or client programs.
+// 0 exact, 1 above cap, 2 overcharged, 3 underpaid.
+#[total]
+pub fn price(quote: u64, cap: u64, charge: u64) -> u8
+    ensures { result ≡ specs.price quote cap charge }
+{
+    if cap < quote { 1 }
+    else if quote < charge { 2 }
+    else if charge < quote { 3 }
+    else { 0 }
+}
+
+// 0 accept, 1 reconcile, 2 quarantine, 3 wait, 4 reject, 5 stale.
+#[total]
+pub fn delivery(billing: u8, risk: u8, pending: u8, defects: u8, age: u64, limit: u64) -> u8
+    ensures { result ≡ specs.delivery billing risk pending defects age limit }
+{
+    if 0 < billing { 1 }
+    else if 0 < risk { 2 }
+    else if 0 < pending { 3 }
+    else if 0 < defects { 4 }
+    else if limit < age { 5 }
+    else { 0 }
+}
+
+// Check a batch against the remaining admission budget.
+#[total]
+pub fn admit(size: u64, used: u64) -> u8
+    ensures { result ≡ specs.admit size used }
+{
+    if size < 1 { 0 }
+    else if 10 < size { 0 }
+    else if used < 100 { 1 }
+    else { 0 }
+}

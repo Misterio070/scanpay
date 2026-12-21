@@ -44,6 +44,7 @@
     }
   },
   "products": [
+    {"id": "delivery-check", "name": "Delivery Check", "price_usd": 0.02, "url": "https://scanpay-ob3w.onrender.com/api/v1/trust/check", "method": "POST", "network": "eip155:8453", "batch": [1, 10], "description": "Check 1\u201310 redacted API deliveries against charges, expected fields, freshness and instruction patterns. Compare providers for the same task. Caller evidence only. 0.02 USDC per batch on Base.", "available": true},
     {
       "id": "quick-scan",
       "name": "Quick Security Screen",

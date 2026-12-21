@@ -48,7 +48,7 @@ def get_well_known_x402(merchant: str = MERCHANT_WALLET, evm_merchant: str = MER
             "session_10_scans_lamports": SESSION_10_LAMPORTS,
             "session_10_scans_sol": SESSION_10_LAMPORTS / 1_000_000_000,
             "session_10_scans_usdc": 0.85,
-            "discount_percentage": 15,
+            "discount_percentage_vs_ten_full_usdc_scans": 15,
         },
         "supported_chains": [
             {"name": "Solana", "caip2": SOLANA_CAIP2, "assets": ["SOL", "USDC"]},
@@ -212,7 +212,7 @@ def get_bazaar_manifest(merchant: str = MERCHANT_WALLET, evm_merchant: str = MER
                 "name": "Prepaid Session Voucher (10 Credits)",
                 "price_usd": 0.85,
                 "credits": 10,
-                "discount_percentage": 15,
+                "discount_percentage_vs_ten_full_usdc_scans": 15,
                 "available": True,
             },
         ],
@@ -287,7 +287,7 @@ def get_well_known_mcp() -> dict[str, Any]:
             },
             {
                 "name": "create_session_deposit",
-                "description": "Prepay 0.006 SOL or 0.85 Base USDC for 10 instant operations with zero RPC latency.",
+                "description": "Prepay 0.006 SOL or 0.85 Base USDC for 10 eligible operations, excluding Delivery Check.",
             },
             {
                 "name": "health_check",

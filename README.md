@@ -15,6 +15,19 @@ ScanPay is an autonomous security guardrail and oracle infrastructure suite desi
 
 ---
 
+
+## Delivery Check
+POST /api/v1/trust/check or MCP check_delivery. Quote by GET first.
+0.02 USDC total for 1–10 observations on Base (8453), exact EIP-3009.
+Read /api/v1/trust/status for schema, example, capacity and availability.
+Use a fresh random 32-character lowercase hexadecimal order_id per batch.
+Send only redacted fields and opaque job labels. Never send credentials.
+If a response is lost, repeat the SAME body with the SAME payment proof.
+Never sign again for a pending or unknown result. Results evaluate supplied
+evidence only. A verdict never authorizes a payment or verifies external truth.
+
+[Integration, receipts and rollout](docs/delivery-check.md)
+
 ## Start with a code scan
 
 [ScanPay product page](https://misterio070.github.io/scanpay-landing/) · [Sample Quick Screen JSON](docs/example-output.json) · [API documentation](https://scanpay-ob3w.onrender.com/docs)
@@ -50,7 +63,7 @@ The `/v2/scan/quick` and `/v2/scan` paths are also available as aliases. Send an
 | :--- | :--- | :--- | :--- | :--- |
 | **Pre-Flight Tx Shield** | `POST /v2/preflight/simulate` | `simulate_tx` | **0.05 USDC on Base or Solana** | Simulates EVM/Solana transactions before broadcast, detecting honeypots, drainers, and MEV slippage traps. |
 | **Anti-Bot Scraper Oracle** | `POST /v2/oracle/scrape` | `scrape_url` | **0.02 USDC on Base or Solana** | Stealth browser scraping bypassing Cloudflare Turnstile/WAF, returning clean LLM Markdown. |
-| **10-Operation Session** | `POST /v2/session/deposit` | `create_session_deposit` | **0.85 USDC on Base or Solana** | Prepaid micro-voucher valid across all tools with **sub-millisecond latency** and 0ms RPC bypass. |
+| **10-Operation Session** | `POST /v2/session/deposit` | `create_session_deposit` | **0.85 USDC on Base or Solana** | 10 eligible operations. Delivery Check excluded. |
 
 ---
 

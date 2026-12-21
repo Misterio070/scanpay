@@ -43,7 +43,7 @@ Use the HTTP 402 PAYMENT-REQUIRED header for current payment terms.
 
 5. Prepaid Session Micro-Vouchers (`create_session_deposit`)
    - Endpoint: `POST /api/v1/session/deposit`
-   - x402 quote: 0.85 USDC on Base or Solana (10 credits valid across all tools with 0ms RPC bypass).
+   - x402 quote: 0.85 USDC on Base or Solana (10 eligible operations, excludes Delivery Check).
    - Authenticated via `X-SCANPAY-SESSION` header.
 
 ## Install (copy-paste, no account, no API key)
@@ -92,3 +92,13 @@ Save the JSON result and PAYMENT-RESPONSE. If delivery is uncertain, verify
 the first payment before authorizing another. MCP uses its own payment flow.
 
 - GitHub: https://github.com/Misterio070/scanpay
+
+## Delivery Check
+POST /api/v1/trust/check or MCP check_delivery. Quote by GET first.
+0.02 USDC total for 1–10 observations on Base (8453), exact EIP-3009.
+Read /api/v1/trust/status for schema, example, capacity and availability.
+Use a fresh random 32-character lowercase hexadecimal order_id per batch.
+Send only redacted fields and opaque job labels. Never send credentials.
+If a response is lost, repeat the SAME body with the SAME payment proof.
+Never sign again for a pending or unknown result. Results evaluate supplied
+evidence only. A verdict never authorizes a payment or verifies external truth.
