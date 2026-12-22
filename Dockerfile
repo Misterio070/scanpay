@@ -17,6 +17,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy application code and discovery assets
 COPY main.py ./
 COPY src/ ./src/
+COPY schemas/v2/scan-response.schema.json ./schemas/v2/
 COPY llms.txt ./
 COPY bazaar.json ./
 COPY glama.json ./
