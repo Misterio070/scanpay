@@ -8,3 +8,4 @@ solders>=0.21.0
 tree-sitter>=0.22.0
 tree-sitter-javascript
 tree-sitter-typescript
+cryptography>=46.0.0

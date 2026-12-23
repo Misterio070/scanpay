@@ -3,8 +3,9 @@
 import hashlib
 import json
 import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 
+from .. import journal
 from .policy import admit
 
 DAY = 86400
@@ -31,7 +32,7 @@ class Stop(Exception):
 
 @contextmanager
 def db(path):
-    with closing(sqlite3.connect(path, timeout=2)) as con, con:
+    with journal.connect(path, timeout=2) as con, con:
         con.execute("BEGIN IMMEDIATE")
         yield con
 

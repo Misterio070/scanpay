@@ -5,6 +5,7 @@ autonomous agent coding loops (e.g. 0.85 USDC / 0.006 SOL for 10 instant operati
 Eliminates on-chain transaction settlement latency during iterative code generation.
 Includes thread-safe atomic WAL transactions and race-condition immunity.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -13,11 +14,16 @@ import os
 import sqlite3
 import time
 import uuid
-from typing import Any, Optional
+from typing import Any
 
+from . import journal
 
-SESSION_SECRET = os.getenv("SCANPAY_SESSION_SECRET", "scanpay_sess_sec_402_deterministic_key")
-SESSION_BATCH_PRICE_LAMPORTS = int(os.getenv("SCANPAY_SESSION_LAMPORTS", "6000000"))  # 0.006 SOL for 10 scans
+SESSION_SECRET = os.getenv(
+    "SCANPAY_SESSION_SECRET", "scanpay_sess_sec_402_deterministic_key"
+)
+SESSION_BATCH_PRICE_LAMPORTS = int(
+    os.getenv("SCANPAY_SESSION_LAMPORTS", "6000000")
+)  # 0.006 SOL for 10 scans
 SESSION_BATCH_CREDITS = 10
 
 
@@ -43,7 +49,9 @@ def init_session_table(conn: sqlite3.Connection):
 def generate_session_token(voucher_id: str, payer: str) -> str:
     """Generate tamper-proof HMAC-signed session token."""
     raw = f"{voucher_id}:{payer}:{time.time()}"
-    sig = hmac.new(SESSION_SECRET.encode("utf-8"), raw.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
+    sig = hmac.new(
+        SESSION_SECRET.encode("utf-8"), raw.encode("utf-8"), hashlib.sha256
+    ).hexdigest()[:24]
     return f"scanpay_sess_{voucher_id}_{sig}"
 
 
@@ -60,35 +68,42 @@ def create_session_voucher(
     now = time.time()
     expires_at = now + (expiry_days * 86400)
 
-    conn = sqlite3.connect(db_path, timeout=10.0, isolation_level=None)
-    init_session_table(conn)
-    try:
-        conn.execute("BEGIN IMMEDIATE;")
-        existing = conn.execute(
-            "SELECT voucher_id FROM session_vouchers WHERE deposit_tx = ?",
-            (deposit_tx,),
-        ).fetchone()
-        if existing:
-            conn.execute("ROLLBACK;")
-            raise ValueError("Deposit transaction already used to mint a session voucher.")
-
-        conn.execute(
-            """
-            INSERT INTO session_vouchers 
-            (voucher_id, session_token, payer, deposit_tx, total_credits, remaining_credits, created_at, expires_at, is_active)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
-            """,
-            (voucher_id, session_token, payer, deposit_tx, credits, credits, now, expires_at),
-        )
-        conn.execute("COMMIT;")
-    except Exception:
+    with journal.connect(db_path, timeout=10.0, isolation_level=None) as conn:
+        init_session_table(conn)
         try:
-            conn.execute("ROLLBACK;")
+            conn.execute("BEGIN IMMEDIATE;")
+            existing = conn.execute(
+                "SELECT voucher_id FROM session_vouchers WHERE deposit_tx = ?",
+                (deposit_tx,),
+            ).fetchone()
+            if existing:
+                conn.execute("ROLLBACK;")
+                raise ValueError(
+                    "Deposit transaction already used to mint a session voucher."
+                )
+
+            conn.execute(
+                """
+                INSERT INTO session_vouchers
+                (voucher_id, session_token, payer, deposit_tx, total_credits, remaining_credits, created_at, expires_at, is_active)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+                """,
+                (
+                    voucher_id,
+                    session_token,
+                    payer,
+                    deposit_tx,
+                    credits,
+                    credits,
+                    now,
+                    expires_at,
+                ),
+            )
+            conn.execute("COMMIT;")
         except Exception:
-            pass
-        raise
-    finally:
-        conn.close()
+            if conn.in_transaction:
+                conn.rollback()
+            raise
 
     return {
         "voucher_id": voucher_id,
@@ -103,20 +118,19 @@ def create_session_voucher(
     }
 
 
-def get_session_voucher(db_path: str, session_token: str) -> Optional[dict[str, Any]]:
+def get_session_voucher(db_path: str, session_token: str) -> dict[str, Any] | None:
     """Retrieve session voucher by token."""
-    conn = sqlite3.connect(db_path, timeout=10.0)
-    init_session_table(conn)
-    cursor = conn.execute(
-        """
-        SELECT voucher_id, session_token, payer, deposit_tx, total_credits, remaining_credits, created_at, expires_at, is_active
-        FROM session_vouchers
-        WHERE session_token = ?
-        """,
-        (session_token,),
-    )
-    row = cursor.fetchone()
-    conn.close()
+    with journal.connect(db_path, timeout=10.0) as conn:
+        init_session_table(conn)
+        cursor = conn.execute(
+            """
+            SELECT voucher_id, session_token, payer, deposit_tx, total_credits, remaining_credits, created_at, expires_at, is_active
+            FROM session_vouchers
+            WHERE session_token = ?
+            """,
+            (session_token,),
+        )
+        row = cursor.fetchone()
 
     if not row:
         return None
@@ -136,34 +150,37 @@ def get_session_voucher(db_path: str, session_token: str) -> Optional[dict[str, 
 
 def consume_session_credit(db_path: str, session_token: str) -> tuple[bool, int, str]:
     """Atomically consume 1 credit from the session voucher using SQLite UPDATE ... RETURNING.
-    
+
     Immune to TOCTOU (Time-of-Check to Time-of-Use) race conditions under high concurrency.
     Returns (success, remaining_credits, message).
     """
-    conn = sqlite3.connect(db_path, timeout=10.0)
-    init_session_table(conn)
-    now = time.time()
+    with journal.connect(db_path, timeout=10.0) as conn:
+        init_session_table(conn)
+        now = time.time()
 
-    # Single atomic query to check validity, decrement credit, and return updated balance
-    cursor = conn.execute(
-        """
-        UPDATE session_vouchers
-        SET remaining_credits = remaining_credits - 1
-        WHERE session_token = ? 
-          AND remaining_credits > 0 
-          AND expires_at > ? 
-          AND is_active = 1
-        RETURNING remaining_credits;
-        """,
-        (session_token, now),
-    )
-    row = cursor.fetchone()
-    conn.commit()
-    conn.close()
+        # Single atomic query to check validity, decrement credit, and return updated balance
+        cursor = conn.execute(
+            """
+            UPDATE session_vouchers
+            SET remaining_credits = remaining_credits - 1
+            WHERE session_token = ?
+              AND remaining_credits > 0
+              AND expires_at > ?
+              AND is_active = 1
+            RETURNING remaining_credits;
+            """,
+            (session_token, now),
+        )
+        row = cursor.fetchone()
+        conn.commit()
 
     if row is not None:
         new_remaining = row[0]
-        return True, new_remaining, f"Credit consumed. {new_remaining} credits remaining."
+        return (
+            True,
+            new_remaining,
+            f"Credit consumed. {new_remaining} credits remaining.",
+        )
 
     # If atomic update returned nothing, inspect reason for diagnostic message
     existing = get_session_voucher(db_path, session_token)

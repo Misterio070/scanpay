@@ -247,7 +247,8 @@ def install(app, path, active):
             return JSONResponse(
                 result,
                 headers={
-                    "PAYMENT-RESPONSE": encode(receipt),
+                    # Restore a byte-identical receipt even when payer was reattached last.
+                    "PAYMENT-RESPONSE": encode(dict(sorted(receipt.items()))),
                     "Cache-Control": "no-store",
                     "X-ScanPay-Replayed": str(cached).lower(),
                     "Access-Control-Expose-Headers": "PAYMENT-RESPONSE, X-ScanPay-Replayed",

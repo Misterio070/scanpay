@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager
 from pathlib import Path
 import hashlib
 import json
@@ -50,6 +50,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 # --- Local Modules -----------------------------------------------------------
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from src import journal
 from src.trust import api as trust
 from src.discovery import (
     CANONICAL_URL,
@@ -131,43 +132,43 @@ ENGINE_VERSION = "1.2.0"
 # --- Database ----------------------------------------------------------------
 
 def init_db():
-    conn = sqlite3.connect(DB_PATH)
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS payments (
-            tx_signature TEXT PRIMARY KEY,
-            payer TEXT NOT NULL,
-            amount_lamports INTEGER NOT NULL,
-            network TEXT NOT NULL,
-            created_at REAL NOT NULL,
-            used INTEGER DEFAULT 0
-        )
-    """)
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS scans (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            tx_signature TEXT,
-            language TEXT NOT NULL,
-            source_sha256 TEXT NOT NULL,
-            findings_count INTEGER NOT NULL,
-            max_severity TEXT,
-            created_at REAL NOT NULL
-        )
-    """)
-    init_session_table(conn)
-    conn.commit()
-    conn.close()
+    with journal.connect(DB_PATH) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS payments (
+                tx_signature TEXT PRIMARY KEY,
+                payer TEXT NOT NULL,
+                amount_lamports INTEGER NOT NULL,
+                network TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                used INTEGER DEFAULT 0
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS scans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tx_signature TEXT,
+                language TEXT NOT NULL,
+                source_sha256 TEXT NOT NULL,
+                findings_count INTEGER NOT NULL,
+                max_severity TEXT,
+                created_at REAL NOT NULL
+            )
+        """)
+        init_session_table(conn)
+        conn.commit()
     try:
         trust.ledger.init(DB_PATH, int(time.time()))
     except sqlite3.Error:
+        if journal.enabled():
+            raise
         logger.warning("Delivery Check storage unavailable")
 
 
 def check_payment(tx_sig: str) -> bool:
-    conn = sqlite3.connect(DB_PATH)
-    row = conn.execute(
-        "SELECT used, network FROM payments WHERE tx_signature = ?", (tx_sig,)
-    ).fetchone()
-    conn.close()
+    with journal.connect(DB_PATH) as conn:
+        row = conn.execute(
+            "SELECT used, network FROM payments WHERE tx_signature = ?", (tx_sig,)
+        ).fetchone()
     if row is None:
         return False
     used, network = row
@@ -179,37 +180,34 @@ def check_payment(tx_sig: str) -> bool:
 
 
 def store_payment(tx_sig: str, payer: str, lamports: int, network: str):
-    conn = sqlite3.connect(DB_PATH)
-    conn.execute(
-        "INSERT OR IGNORE INTO payments (tx_signature, payer, amount_lamports, network, created_at, used) "
-        "VALUES (?, ?, ?, ?, ?, 0)",
-        (tx_sig, payer, lamports, network, time.time())
-    )
-    conn.commit()
-    conn.close()
+    with journal.connect(DB_PATH) as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO payments (tx_signature, payer, amount_lamports, network, created_at, used) "
+            "VALUES (?, ?, ?, ?, ?, 0)",
+            (tx_sig, payer, lamports, network, time.time())
+        )
+        conn.commit()
 
 
 def mark_payment_used(tx_sig: str) -> bool:
-    conn = sqlite3.connect(DB_PATH)
-    cur = conn.execute(
-        "UPDATE payments SET used = 1 WHERE tx_signature = ? AND used = 0",
-        (tx_sig,)
-    )
-    conn.commit()
-    affected = cur.rowcount
-    conn.close()
+    with journal.connect(DB_PATH) as conn:
+        cur = conn.execute(
+            "UPDATE payments SET used = 1 WHERE tx_signature = ? AND used = 0",
+            (tx_sig,)
+        )
+        conn.commit()
+        affected = cur.rowcount
     return affected > 0
 
 
 def record_scan(tx_sig: str, language: str, source_hash: str, findings_count: int, max_sev: str):
-    conn = sqlite3.connect(DB_PATH)
-    conn.execute(
-        "INSERT INTO scans (tx_signature, language, source_sha256, findings_count, max_severity, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (tx_sig, language, source_hash, findings_count, max_sev, time.time())
-    )
-    conn.commit()
-    conn.close()
+    with journal.connect(DB_PATH) as conn:
+        conn.execute(
+            "INSERT INTO scans (tx_signature, language, source_sha256, findings_count, max_severity, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (tx_sig, language, source_hash, findings_count, max_sev, time.time())
+        )
+        conn.commit()
 
 
 # --- x402 v2 payment requirements & facilitator settlement -------------------
@@ -955,7 +953,7 @@ class ProductInfo(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db()
+    await asyncio.to_thread(init_db)
     logger.info(f"ScanPay starting — payment_mode={PAYMENT_MODE}, "
                 f"js_engine={JS_AVAILABLE}, db={DB_PATH}")
     yield
@@ -968,6 +966,14 @@ app = FastAPI(
     contact={"name": "ScanPay", "url": "https://github.com/Misterio070/scanpay", "email": "misterio070@users.noreply.github.com"},
     lifespan=lifespan,
 )
+
+@app.exception_handler(journal.Unavailable)
+async def unavailable_journal(request: Request, exc: journal.Unavailable):
+    return JSONResponse(status_code=503, content={
+        "error": "journal_unavailable", "authorize_payment": False,
+        "next_action": "reconcile_do_not_resign",
+    })
+
 
 def trust_active():
     return trust.enabled(PAYMENT_MODE, MERCHANT_EVM_WALLET)
@@ -994,6 +1000,14 @@ async def discovery_method_support(request: Request, call_next):
     and dropping the body; the 402 challenge and its headers survive unchanged.
     """
     method = request.method
+    if method == "POST" and journal.enabled():
+        try:
+            await asyncio.to_thread(journal.check_capacity)
+        except sqlite3.Error:
+            return JSONResponse(status_code=503, content={
+                "error": "journal_unavailable", "authorize_payment": False,
+                "next_action": "reconcile_do_not_resign",
+            })
     if method == "HEAD":
         request.scope["method"] = "GET"
         response = await call_next(request)
@@ -1014,6 +1028,7 @@ async def health():
         revision = None
     return {
         "revision": revision,
+        "ledger_backend": "d1" if journal.enabled() else "local",
         "status": "ok",
         "engine_version": ENGINE_VERSION,
         "js_engine_available": JS_AVAILABLE,
@@ -1499,8 +1514,7 @@ async def onchain_revenue() -> Optional[float]:
 async def service_stats():
     # Only count records in this database. A missing table is not an empty ledger.
     try:
-        uri = Path(DB_PATH).resolve().as_uri() + "?mode=ro"
-        with closing(sqlite3.connect(uri, uri=True, timeout=2)) as conn:
+        with journal.connect(DB_PATH, readonly=True, timeout=2) as conn:
             conn.execute("BEGIN")
             total_scans = conn.execute("SELECT COUNT(*) FROM scans").fetchone()[0]
             total_payments = conn.execute("SELECT COUNT(*) FROM payments WHERE used = 1").fetchone()[0]
