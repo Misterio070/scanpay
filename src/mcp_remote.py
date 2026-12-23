@@ -313,7 +313,7 @@ async def handle_mcp_jsonrpc(
     merchant_wallet: str,
     payment_mode: str,
     db_path: str,
-    verify_payment_callback: Optional[Callable[[str, int, int], Coroutine[Any, Any, str]]] = None,
+    verify_payment_callback: Optional[Callable[[str, int, int, str], Coroutine[Any, Any, str]]] = None,
 ) -> dict[str, Any]:
     """Process a Model Context Protocol JSON-RPC request asynchronously."""
     req_id = request_data.get("id")
@@ -405,9 +405,14 @@ async def handle_mcp_jsonrpc(
                     "id": req_id,
                     "error": {"code": -32602, "message": "Missing required argument 'deposit_tx'"},
                 }
-            if payment_mode in ("mainnet", "testnet") and verify_payment_callback is not None:
+            if payment_mode in ("mainnet", "testnet"):
+                if verify_payment_callback is None:
+                    return {
+                        "jsonrpc": "2.0", "id": req_id,
+                        "error": {"code": -40200, "message": "Session payment verification unavailable"},
+                    }
                 try:
-                    await verify_payment_callback(deposit_tx, 6_000_000, 850_000)
+                    deposit_tx = await verify_payment_callback(deposit_tx, 6_000_000, 850_000, tool_name)
                 except ValueError as e:
                     return {
                         "jsonrpc": "2.0",
@@ -458,6 +463,7 @@ async def handle_mcp_jsonrpc(
                         str(payment_tx).strip(),
                         pricing["lamports"],
                         pricing["usdc_units"],
+                        tool_name,
                     )
                     paid_ok = True
                     payment_receipt = verified_sig

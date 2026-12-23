@@ -833,10 +833,23 @@ async def verify_evm_tx(tx_hash: str, min_usdc: int = 100000) -> dict:
         raise ValueError(f"No valid transfer to {MERCHANT_EVM_WALLET} of >= {min_usdc / 1_000_000:.2f} USDC or >= {min_eth_wei / 1e18:.6f} ETH found in receipt")
 
 
-async def verify_mcp_payment(payment_proof: str, min_lamports: int = PRICE_LAMPORTS, min_usdc: int = 100000) -> str:
+MCP_PAYMENT_ROUTES = {
+    "scan_code": ("scan", PRICE_LAMPORTS, 100000),
+    "scan_quick": ("quick_scan", QUICK_SCAN_PRICE_LAMPORTS, QUICK_SCAN_PRICE_USDC_UNITS),
+    "simulate_tx": ("preflight", 350000, 50000),
+    "audit_token": ("token", 350000, 50000),
+    "scrape_url": ("scrape", 150000, 20000),
+    "create_session_deposit": ("session", SESSION_BATCH_PRICE_LAMPORTS, 850000),
+}
+
+
+async def verify_mcp_payment(payment_proof: str, min_lamports: int, min_usdc: int, tool_name: str) -> str:
     """Verify and consume a single-call payment proof for Remote MCP JSON-RPC tools."""
     proof = extract_payment_proof(payment_proof) or payment_proof.strip()
-    svc = "scrape" if min_usdc <= 20000 else ("token" if min_usdc <= 50000 else "scan")
+    route = MCP_PAYMENT_ROUTES.get(tool_name)
+    if route is None or route[1:] != (min_lamports, min_usdc):
+        raise ValueError("Unknown or inconsistent MCP payment requirement.")
+    svc = route[0]
 
     facilitator_res = await settle_x402_facilitator_payload(proof, service=svc)
     if facilitator_res:
@@ -1066,7 +1079,7 @@ async def products():
         name="Anti-Bot Web Access & Scraper Oracle",
         price_sol=0.00015,
         price_usd_approx=0.02,
-        description="Stealth anti-bot web scraping bypassing Cloudflare Turnstile/WAF, returning clean LLM Markdown with cryptographic oracle attestation.",
+        description="Stealth anti-bot web scraping bypassing Cloudflare Turnstile/WAF, returning clean LLM Markdown with a report fingerprint.",
         available=PAYMENT_MODE != "disabled",
     ))
     prods.append(ProductInfo(
@@ -1830,10 +1843,26 @@ async def well_known_x402():
     if trust_active():
         manifest["description"] += " " + trust.DESCRIPTION
     manifest["resources"] = [manifest["endpoints"][key] for key in ("quick_scan", "scan")]
+    # Keep legacy top-level fields for older readers and scope offers to the quoted route.
+    manifest["payment_terms"] = {
+        "source": "selected endpoint PAYMENT-REQUIRED header",
+        "legacy_top_level_scope": manifest["endpoints"]["scan"],
+        "legacy_top_level_is_not_a_universal_quote": True,
+    }
+    manifest["resource_offers"] = {}
+    for service in ("quick_scan", "scan"):
+        q = json.loads(base64.b64decode(x402_response(service=service).headers["PAYMENT-REQUIRED"]))
+        manifest["resource_offers"][service] = {
+            "method": "POST", "resource": q["resource"], "accepts": q["accepts"],
+        }
     if trust_active():
         manifest["resources"].insert(0,trust.URL)
         manifest["endpoints"]["delivery_check"] = trust.URL
         manifest["pricing"]["delivery_check_base_usdc"] = 0.02
+        q = trust.quote()
+        manifest["resource_offers"]["delivery_check"] = {
+            "method": "POST", "resource": q["resource"], "accepts": q["accepts"],
+        }
     return JSONResponse(
         content=manifest,
         headers={"Access-Control-Allow-Origin": "*"}
@@ -1983,6 +2012,7 @@ SITEMAP_XML_CONTENT = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
+@app.get("/social-preview.svg", include_in_schema=False)
 @app.get("/favicon.ico")
 @app.get("/favicon.svg")
 async def favicon_route():
@@ -2372,7 +2402,7 @@ async def root():
 
     <div class="card" style="margin-bottom: 40px; border-color: var(--primary);">
       <h3 style="margin-bottom: 12px;">⚡ Live Interactive Security Diagnostic & 1-Click x402 Unlock</h3>
-      <p style="margin-bottom: 16px;">Test any code snippet or token contract below. Unpaid calls run our real-time threat engine and return a live <strong>402 Threat Diagnostic Preview</strong> — unlock full findings, auto-remediated patches, and cryptographic oracle attestations with a Base USDC / Solana tx signature or Session Voucher.</p>
+      <p style="margin-bottom: 16px;">Test any code snippet or token contract below. Unpaid calls run our real-time threat engine and return a live <strong>402 Threat Diagnostic Preview</strong> — unlock full findings, auto-remediated patches, and a report fingerprint with a supported payment or session voucher.</p>
       <div style="display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap;">
         <button onclick="setMode('token')" id="tab-token" class="btn primary" style="cursor:pointer;">🪙 Audit Token Rug/Honeypot ($0.05)</button>
         <button onclick="setMode('scan')" id="tab-scan" class="btn" style="cursor:pointer;">🔍 Scan Code AST ($0.10)</button>

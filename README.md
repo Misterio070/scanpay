@@ -68,7 +68,7 @@ Sanitized excerpt from the sample (source evidence and locations omitted):
 }
 ```
 
-The `/v2/scan/quick` and `/v2/scan` paths are also available as aliases. Send an unpaid GET to either canonical endpoint to read the current HTTP 402 quote. Use the endpoint's `PAYMENT-REQUIRED` header for current payment terms.
+The `/v2/scan/quick` and `/v2/scan` paths are also available as aliases. Send an unpaid GET to either canonical endpoint to read the current HTTP 402 quote. Read `resource_offers` in `/.well-known/x402` to compare services. The legacy top-level USDC amount applies to Full Scan. Always obtain the selected endpoint’s `PAYMENT-REQUIRED` header and verify the resource, network, asset, amount and recipient before authorizing payment.
 
 ## Other agent services
 
@@ -83,7 +83,7 @@ The `/v2/scan/quick` and `/v2/scan` paths are also available as aliases. Send an
 ## 🎯 Machine Experience (MX) & A2A Capabilities
 
 Traditional developer tools output verbose human prose. ScanPay produces structured **Machine Responses**:
-1. **Execution Gate Verdicts:** Unambiguous `ALLOW` or `BLOCK` booleans with 0-100 `risk_score` and cryptographic Ed25519 oracle attestations.
+1. **Execution Gate Verdicts:** `PASS`, `WARN`, or `BLOCK`, an `allow_execution` boolean, and a 0–100 `risk_score`. The legacy `oracle_signature` field contains an unkeyed SHA-256 report fingerprint. Verify payment separately. A PASS verdict covers only the checks performed.
 2. **Deterministic Auto-Remediation:** Generates instant `remediated_code` and `unified_diff` patches ready for `git apply`.
 3. **Tx Pre-Flight Simulation:** Decodes ERC-20 approvals, detects unlimited allowances to untrusted spenders, honeypot functions (`setTrading`, `blacklist`), and Solana `SetAuthority` account takeovers.
 4. **Anti-Bot Scraper Oracle:** Strips navigation, ads, cookies, and scripts, saving **up to 90% of LLM context window tokens**.
